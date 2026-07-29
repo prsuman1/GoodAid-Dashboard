@@ -1,0 +1,6 @@
+streamlit>=1.37
+plotly>=5.22
+pandas>=2.2
+pyarrow>=16
+psycopg2-binary>=2.9
+python-dotenv>=1.0

@@ -1,0 +1,552 @@
+"""GoodAid Business Review — v1 dashboard.
+
+Reads only local parquet snapshots (see snapshot.py). Every KPI's definition
+comes from kpi_registry.py and is surfaced next to the number itself, so the
+dashboard is self-explanatory to someone who has never seen this business.
+"""
+
+import hmac
+import json
+import os
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from dotenv import load_dotenv
+
+from kpi_registry import KPIS, MILESTONES, NOT_IN_V1, VALIDATION_NOTES
+
+HERE = Path(__file__).resolve().parent
+DATA = HERE / "data"
+load_dotenv(HERE / ".env")
+
+# ----------------------------------------------------------------- palette --
+# Validated with the dataviz six-checks script (light mode, surface #fcfcfb):
+# green -> blue -> orange -> violet, all checks pass.
+C = {
+    "ga": "#008300",        # series 1 — GoodAid (brand green)
+    "zeno": "#2a78d6",      # series 2 — Zeno total
+    "s3": "#eb6834",        # series 3
+    "s4": "#4a3aa7",        # series 4
+    "ink": "#0b0b0b",
+    "ink2": "#52514e",
+    "muted": "#898781",
+    "grid": "#e1e0d9",
+    "surface": "#fcfcfb",
+    "good": "#0ca30c",
+    "warn": "#fab219",
+    "crit": "#d03b3b",
+}
+SEQ_GREEN = ["#e7f3e7", "#c2e0c2", "#9ccd9c", "#74b974", "#4aa54a", "#1d9222",
+             "#008300", "#006300"]
+
+st.set_page_config(page_title="GoodAid Business Review", page_icon="🟢",
+                   layout="wide", initial_sidebar_state="expanded")
+
+# --------------------------------------------------------------------- css --
+st.markdown("""
+<style>
+  html, body, [class*="css"] { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .block-container { padding-top: 2.6rem; max-width: 1400px; }
+  h1, h2, h3 { letter-spacing: -0.01em; }
+
+  .ga-hero { display:flex; align-items:baseline; gap:.6rem; margin-bottom:.2rem; }
+  .ga-hero .brand { font-size:1.9rem; font-weight:800; color:#0b0b0b; }
+  .ga-hero .brand b { color:#008300; }
+  .ga-hero .sub { color:#898781; font-size:.95rem; }
+
+  .kpi-card { background:#fcfcfb; border:1px solid rgba(11,11,11,0.10);
+              border-radius:14px; padding:14px 16px 12px; height:100%; }
+  .kpi-card .lbl { color:#52514e; font-size:.78rem; font-weight:600;
+                   text-transform:uppercase; letter-spacing:.04em; }
+  .kpi-card .val { color:#0b0b0b; font-size:1.9rem; font-weight:750; line-height:1.15; }
+  .kpi-card .unit { font-size:1.0rem; color:#52514e; font-weight:600; }
+  .kpi-card .delta-up { color:#006300; font-size:.82rem; font-weight:650; }
+  .kpi-card .delta-dn { color:#d03b3b; font-size:.82rem; font-weight:650; }
+  .kpi-card .delta-nt { color:#898781; font-size:.82rem; }
+
+  .badge { display:inline-block; padding:1px 8px; border-radius:999px;
+           font-size:.68rem; font-weight:700; letter-spacing:.02em; vertical-align:middle; }
+  .badge-verified { background:#e7f3e7; color:#006300; border:1px solid #b8dcb8; }
+  .badge-close { background:#fdf3d7; color:#7a5b00; border:1px solid #f0dd9d; }
+  .badge-assumption { background:#f0ecfb; color:#4a3aa7; border:1px solid #d5cdf2; }
+
+  .def-box { background:#f9f9f7; border-left:3px solid #008300; border-radius:0 8px 8px 0;
+             padding:10px 14px; margin:2px 0 8px; font-size:.88rem; color:#0b0b0b; }
+  .def-box .formula { font-family:ui-monospace, Menlo, monospace; font-size:.78rem;
+                      color:#52514e; display:block; margin-top:6px; }
+  .def-box .src { color:#898781; font-size:.74rem; }
+
+  .stTabs [data-baseweb="tab"] { font-weight:600; }
+  div[data-testid="stPopover"] > div > button { border-radius:999px; }
+</style>
+""", unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------- login --
+def check_login() -> bool:
+    if os.environ.get("DASH_DISABLE_AUTH") == "1":   # local dev/screenshots only
+        return True
+    if st.session_state.get("authed"):
+        return True
+    users = {}
+    i = 1
+    while os.environ.get(f"DASH_USER_{i}"):
+        u, _, p = os.environ[f"DASH_USER_{i}"].partition(":")
+        users[u.strip()] = p.strip()
+        i += 1
+    st.markdown('<div class="ga-hero"><span class="brand">🟢 <b>GOODAID</b> Business Review</span></div>',
+                unsafe_allow_html=True)
+    st.caption("Private dashboard — sign in to continue.")
+    with st.form("login"):
+        u = st.text_input("Username")
+        p = st.text_input("Password", type="password")
+        ok = st.form_submit_button("Sign in", type="primary")
+    if ok:
+        if u in users and hmac.compare_digest(p, users[u]):
+            st.session_state["authed"] = True
+            st.rerun()
+        st.error("Wrong username or password.")
+    return False
+
+
+if not check_login():
+    st.stop()
+
+
+# -------------------------------------------------------------------- data --
+@st.cache_data(show_spinner=False)
+def load():
+    d = {name: pd.read_parquet(DATA / f"{name}.parquet") for name in
+         ["monthly_overview", "composition_monthly", "consumers_monthly",
+          "cohort_retention", "cohort_base", "store_share_monthly", "validation"]}
+    for key in ("monthly_overview", "composition_monthly", "consumers_monthly",
+                "store_share_monthly"):
+        d[key]["month"] = pd.to_datetime(d[key]["month"])
+    meta = json.loads((DATA / "snapshot_meta.json").read_text())
+    return d, meta
+
+
+D, META = load()
+OV, COMP, CONS = D["monthly_overview"], D["composition_monthly"], D["consumers_monthly"]
+RET, BASE, STORES = D["cohort_retention"], D["cohort_base"], D["store_share_monthly"]
+VAL = D["validation"]
+LAST_FULL = OV["month"].max() - pd.offsets.MonthBegin(1)   # last complete month
+
+
+# ----------------------------------------------------------------- helpers --
+def fmt_cr(x):    return f"{x/1e7:,.2f}"
+def fmt_lakh(x):  return f"{x/1e5:,.2f}"
+def fmt_pct(x):   return f"{x:,.1f}"
+def fmt_int(x):   return f"{x:,.0f}"
+
+
+def badge(status: str) -> str:
+    label = {"verified": "✓ deck-verified", "close": "≈ verified ±1pp",
+             "assumption": "assumption"}[status]
+    return f'<span class="badge badge-{status}">{label}</span>'
+
+
+def definition(key: str):
+    """The ⓘ content for one KPI — identical wherever the KPI appears."""
+    k = KPIS[key]
+    st.markdown(
+        f"**{k['name']}** {badge(k['status'])}"
+        f'<div class="def-box">{k["plain"]}'
+        f'<span class="formula">Formula: {k["formula"]}</span>'
+        f'<span class="src">Source: {k["source"]}'
+        + (f' · {k["note"]}' if k["note"] else "") + "</span></div>",
+        unsafe_allow_html=True)
+
+
+def kpi_card(col, key, value, prev=None, fmt=fmt_pct, unit="", good_up=True):
+    k = KPIS[key]
+    delta_html = '<span class="delta-nt">—</span>'
+    if prev not in (None, 0) and pd.notna(prev):
+        ch = (value - prev) / abs(prev) * 100
+        cls = "delta-up" if (ch >= 0) == good_up else "delta-dn"
+        arrow = "▲" if ch >= 0 else "▼"
+        delta_html = f'<span class="{cls}">{arrow} {abs(ch):.1f}% MoM</span>'
+    with col:
+        st.markdown(
+            f'<div class="kpi-card"><div class="lbl">{k["name"]}</div>'
+            f'<div class="val">{fmt(value)}<span class="unit"> {unit}</span></div>'
+            f'{delta_html}</div>', unsafe_allow_html=True)
+        with st.popover("ⓘ what is this?", width="stretch"):
+            definition(key)
+
+
+def base_fig(height=330):
+    fig = go.Figure()
+    fig.update_layout(
+        height=height, margin=dict(l=8, r=8, t=28, b=8),
+        paper_bgcolor=C["surface"], plot_bgcolor=C["surface"],
+        font=dict(family='system-ui, -apple-system, "Segoe UI", sans-serif',
+                  color=C["ink2"], size=12),
+        hovermode="x unified",
+        legend=dict(orientation="h", y=1.12, x=0, font=dict(size=12)),
+        xaxis=dict(showgrid=False, linecolor=C["grid"], tickfont=dict(color=C["muted"])),
+        yaxis=dict(gridcolor=C["grid"], zerolinecolor=C["grid"],
+                   tickfont=dict(color=C["muted"])),
+    )
+    return fig
+
+
+def line(fig, df, y, name, color, dash=None, pct=False):
+    fig.add_trace(go.Scatter(
+        x=df["month"], y=df[y], name=name, mode="lines",
+        line=dict(color=color, width=2, dash=dash),
+        hovertemplate="%{y:,.1f}" + ("%" if pct else "") + "<extra>" + name + "</extra>"))
+    return fig
+
+
+def month_label(m):  return pd.Timestamp(m).strftime("%b %y")
+
+
+# ------------------------------------------------------------------ header --
+st.markdown(
+    '<div class="ga-hero"><span class="brand">🟢 <b>GOODAID</b> Business Review</span>'
+    f'<span class="sub">auto-refreshed from Redshift · data {META["coverage_from"]} → '
+    f'{META["coverage_to"]} · snapshot {META["generated_at"][:16].replace("T", " ")}</span></div>',
+    unsafe_allow_html=True)
+
+with st.sidebar:
+    st.markdown("### 🟢 GOODAID")
+    st.caption("Zeno Health's own private-label brand. This dashboard replaces "
+               "the manual monthly business-review deck.")
+    months = sorted(OV["month"].unique())
+    default_start = months[max(0, len(months) - 25)]
+    start, end = st.select_slider(
+        "Month range", options=months, value=(default_start, months[-1]),
+        format_func=month_label)
+    st.caption("The latest month is month-to-date (MTD) until it completes.")
+    n_ver = sum(1 for k in KPIS.values() if k["status"] == "verified")
+    n_close = sum(1 for k in KPIS.values() if k["status"] == "close")
+    n_ass = sum(1 for k in KPIS.values() if k["status"] == "assumption")
+    st.markdown("**Definition status**")
+    st.markdown(f"{badge('verified')} {n_ver} &nbsp; {badge('close')} {n_close} "
+                f"&nbsp; {badge('assumption')} {n_ass}", unsafe_allow_html=True)
+    st.caption("Every number carries an ⓘ — open it for a plain-language "
+               "definition, the exact formula, and its verification status. "
+               "Full glossary in the 📖 Definitions tab.")
+    if st.button("Log out"):
+        st.session_state.clear()
+        st.rerun()
+
+ov = OV[(OV["month"] >= start) & (OV["month"] <= end)].copy()
+comp = COMP[(COMP["month"] >= start) & (COMP["month"] <= end)].copy()
+cons = CONS[(CONS["month"] >= start) & (CONS["month"] <= end)].copy()
+
+ov["ga_share"] = 100 * ov["ga_rev"] / ov["tot_rev"]
+ov["ga_share_meds"] = 100 * ov["ga_rev_med"] / ov["tot_rev_med"]
+ov["ga_share_nonmeds"] = 100 * ov["ga_rev_nonmed"] / ov["tot_rev_nonmed"]
+ov["gmv_share"] = 100 * ov["ga_mrp"] / ov["tot_mrp"]
+ov["ga_margin"] = 100 * ov["ga_rgm"] / ov["ga_rev"]
+ov["rgm_share"] = 100 * ov["ga_rgm"] / ov["tot_rgm"]
+
+cur = ov.iloc[-1]
+prv = ov.iloc[-2] if len(ov) > 1 else None
+mtd = " (MTD)" if pd.Timestamp(cur["month"]).to_period("M") == pd.Timestamp.today().to_period("M") else ""
+
+TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumers",
+                "📈 Cohorts", "🏬 Stores", "💰 Margins & Milestones",
+                "📖 Definitions"])
+
+# ================================================================ overview ==
+with TABS[0]:
+    st.markdown(f"#### {month_label(cur['month'])}{mtd} at a glance")
+    c1, c2, c3, c4 = st.columns(4)
+    kpi_card(c1, "ga_sales", cur["ga_rev"], prv["ga_rev"] if prv is not None else None,
+             fmt_cr, "₹ Cr")
+    kpi_card(c2, "ga_share", cur["ga_share"], prv["ga_share"] if prv is not None else None,
+             fmt_pct, "%")
+    kpi_card(c3, "ga_gmv_share", cur["gmv_share"], prv["gmv_share"] if prv is not None else None,
+             fmt_pct, "%")
+    kpi_card(c4, "ga_margin_pct", cur["ga_margin"], prv["ga_margin"] if prv is not None else None,
+             fmt_pct, "%")
+
+    st.markdown("&nbsp;")
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**GA sales vs Zeno total revenue** (₹ Cr, GST-excluded)")
+        fig = base_fig()
+        fig.add_trace(go.Bar(x=ov["month"], y=ov["ga_rev"] / 1e7, name="GoodAid",
+                             marker=dict(color=C["ga"], line=dict(width=0)),
+                             hovertemplate="₹%{y:.2f} Cr<extra>GoodAid</extra>"))
+        line(fig, ov.assign(tot_cr=ov["tot_rev"] / 1e7), "tot_cr", "Zeno total", C["zeno"])
+        st.plotly_chart(fig, width="stretch")
+        with st.expander("ⓘ definitions"):
+            definition("ga_sales"); definition("zeno_revenue")
+    with right:
+        st.markdown("**GoodAid share of Zeno revenue** (%)")
+        fig = base_fig()
+        line(fig, ov, "ga_share", "Overall share", C["ga"], pct=True)
+        line(fig, ov, "ga_share_meds", "Within medicines", C["zeno"], pct=True)
+        line(fig, ov, "ga_share_nonmeds", "Within non-medicines", C["s3"], pct=True)
+        st.plotly_chart(fig, width="stretch")
+        with st.expander("ⓘ definitions"):
+            definition("ga_share"); definition("ga_share_meds"); definition("ga_share_nonmeds")
+
+    st.markdown("**GMV share — GoodAid at sticker (MRP) value** (%)")
+    fig = base_fig(260)
+    line(fig, ov, "gmv_share", "GA GMV share", C["ga"], pct=True)
+    st.plotly_chart(fig, width="stretch")
+    with st.expander("ⓘ definition"):
+        definition("ga_gmv_share")
+
+# ============================================================= composition ==
+with TABS[1]:
+    st.markdown("#### How much of the market GoodAid covers — and how well it wins there")
+    c1, c2, c3, c4 = st.columns(4)
+    ccur = comp.iloc[-1]; cprv = comp.iloc[-2] if len(comp) > 1 else None
+    kpi_card(c1, "comp_coverage", ccur["comp_coverage_pct"],
+             cprv["comp_coverage_pct"] if cprv is not None else None, fmt_pct, "%")
+    kpi_card(c2, "ga_share_covered", ccur["ga_share_covered_pct"],
+             cprv["ga_share_covered_pct"] if cprv is not None else None, fmt_pct, "%")
+    kpi_card(c3, "ga_share_generics", ccur["ga_share_generics_pct"],
+             cprv["ga_share_generics_pct"] if cprv is not None else None, fmt_pct, "%")
+    kpi_card(c4, "ga_skus_sold", cur["ga_skus_sold"],
+             prv["ga_skus_sold"] if prv is not None else None, fmt_int, "SKUs")
+
+    st.markdown("&nbsp;")
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**The composition funnel** (%)")
+        fig = base_fig()
+        line(fig, comp, "comp_coverage_pct", "Coverage of Zeno demand", C["s3"], pct=True)
+        line(fig, comp, "ga_share_covered_pct", "GA share where present", C["zeno"], pct=True)
+        line(fig, comp, "ga_share_generics_pct", "GA share of generics", C["ga"], pct=True)
+        st.plotly_chart(fig, width="stretch")
+        st.caption("Read top-down: how much demand GA could serve → how much it wins "
+                   "vs everyone → how completely it has replaced other generics.")
+        with st.expander("ⓘ definitions"):
+            definition("comp_coverage"); definition("ga_share_covered"); definition("ga_share_generics")
+    with right:
+        st.markdown("**GA SKUs sold per month** (count)")
+        fig = base_fig()
+        fig.add_trace(go.Bar(x=ov["month"], y=ov["ga_skus_sold"], name="SKUs sold",
+                             marker=dict(color=C["ga"]),
+                             hovertemplate="%{y}<extra>SKUs sold</extra>"))
+        fig.add_hline(y=430, line=dict(color=C["s4"], width=2, dash="dot"),
+                      annotation_text="promise: 430 @ WH",
+                      annotation_position="bottom left",
+                      annotation_font_color=C["s4"])
+        st.plotly_chart(fig, width="stretch")
+        with st.expander("ⓘ definition"):
+            definition("ga_skus_sold")
+
+# =============================================================== consumers ==
+with TABS[2]:
+    st.markdown("#### Who buys GoodAid")
+    ccur = cons.iloc[-1]; cprv = cons.iloc[-2] if len(cons) > 1 else None
+    c1, c2, c3, c4 = st.columns(4)
+    kpi_card(c1, "ga_consumers", ccur["ga_consumers"],
+             cprv["ga_consumers"] if cprv is not None else None, fmt_int, "")
+    kpi_card(c2, "ga_first_time", ccur["ga_first_time"],
+             cprv["ga_first_time"] if cprv is not None else None, fmt_int, "")
+    kpi_card(c3, "ga_cumulative", ccur["cumulative_ga_consumers"],
+             cprv["cumulative_ga_consumers"] if cprv is not None else None, fmt_lakh, "lakh")
+    kpi_card(c4, "ga_penetration", ccur["penetration_pct"],
+             cprv["penetration_pct"] if cprv is not None else None, fmt_pct, "%")
+
+    st.markdown("&nbsp;")
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Monthly GoodAid consumers — first-time vs repeat**")
+        fig = base_fig()
+        fig.add_trace(go.Bar(x=cons["month"], y=cons["ga_repeat"], name="Repeat",
+                             marker=dict(color=C["ga"]),
+                             hovertemplate="%{y:,.0f}<extra>Repeat</extra>"))
+        fig.add_trace(go.Bar(x=cons["month"], y=cons["ga_first_time"], name="First-time",
+                             marker=dict(color="#9ccd9c"),
+                             hovertemplate="%{y:,.0f}<extra>First-time</extra>"))
+        fig.update_layout(barmode="stack", bargap=0.25)
+        st.plotly_chart(fig, width="stretch")
+        with st.expander("ⓘ definitions"):
+            definition("ga_consumers"); definition("ga_first_time"); definition("ga_repeat")
+    with right:
+        st.markdown("**GA capture of brand-new Zeno customers** (%)")
+        fig = base_fig()
+        line(fig, cons, "ga_capture_new_pct", "Capture of new customers", C["zeno"], pct=True)
+        st.plotly_chart(fig, width="stretch")
+        with st.expander("ⓘ definitions"):
+            definition("new_zeno_consumers"); definition("ga_capture_new")
+
+    st.markdown("**Ever-reached base and monthly penetration**")
+    left, right = st.columns(2)
+    with left:
+        fig = base_fig(260)
+        line(fig, cons.assign(cum_l=cons["cumulative_ga_consumers"] / 1e5),
+             "cum_l", "Cumulative consumers (lakh)", C["ga"])
+        st.plotly_chart(fig, width="stretch")
+    with right:
+        fig = base_fig(260)
+        line(fig, cons, "penetration_pct", "Penetration %", C["s4"], pct=True)
+        st.plotly_chart(fig, width="stretch")
+    with st.expander("ⓘ definitions"):
+        definition("ga_cumulative"); definition("ga_penetration")
+
+# ================================================================= cohorts ==
+with TABS[3]:
+    st.markdown("#### Do GoodAid customers come back?")
+    with st.expander("ⓘ how to read this table", expanded=False):
+        definition("cohort_retention")
+    variant = st.radio("Consumer type", ["overall", "chronic", "acute"],
+                       horizontal=True, format_func=str.title)
+    r = RET[RET["variant"] == variant].copy()
+    b = BASE[(BASE["variant"] == variant) & (BASE["cohort_size"] >= 100)].copy()
+    max_off = 15
+    r = r[r["offset"] <= max_off]
+    piv = (r.pivot_table(index="quarter", columns="offset", values="retention_pct")
+             .reindex(b.sort_values("q_min")["quarter"]))
+    sizes = b.set_index("quarter")["cohort_size"].reindex(piv.index)
+    txt = piv.round(0).astype("Int64").astype(object).where(piv.notna(), "")
+    heat = go.Figure(go.Heatmap(
+        z=piv.values, x=[f"M+{c}" for c in piv.columns],
+        y=[f"{q}  ·  {s:,.0f}" for q, s in zip(piv.index, sizes)],
+        colorscale=[[i / (len(SEQ_GREEN) - 1), c] for i, c in enumerate(SEQ_GREEN)],
+        zmin=0, zmax=max(30, float(pd.DataFrame(piv).max().max() or 30)),
+        text=txt.values, texttemplate="%{text}", hoverongaps=False,
+        textfont=dict(size=10, color=C["ink2"]),
+        hovertemplate="%{y}<br>%{x}: %{z:.1f}% still buying GA<extra></extra>",
+        colorbar=dict(title="%", outlinewidth=0)))
+    heat.update_layout(
+        height=max(420, 24 * len(piv) + 120), margin=dict(l=8, r=8, t=10, b=8),
+        paper_bgcolor=C["surface"], plot_bgcolor=C["surface"],
+        font=dict(family="system-ui, sans-serif", size=11, color=C["ink2"]),
+        yaxis=dict(autorange="reversed", title="Cohort (FY quarter · size)"),
+        xaxis=dict(title="Months after first GoodAid purchase", side="top"))
+    st.plotly_chart(heat, width="stretch")
+    st.caption("Each row is everyone whose FIRST GoodAid purchase fell in that quarter. "
+               "Cells show the % of them buying GoodAid again N months later. "
+               "Darker green = stronger retention.")
+
+# ================================================================== stores ==
+with TABS[4]:
+    st.markdown("#### GoodAid adoption store by store (company stores)")
+    sm = sorted(STORES["month"].unique())
+    sel = st.select_slider("Month", options=sm, value=sm[-1], format_func=month_label)
+    s = STORES[STORES["month"] == sel].copy()
+
+    bins = [-0.001, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 99.999, 100]
+    labels = ["Zero", "0–9%", "10–19%", "20–29%", "30–39%", "40–49%",
+              "50–59%", "60–69%", "70–79%", "80–89%", "90–99%", "100%"]
+    c1, c2 = st.columns(2)
+    for col, metric, key, color in (
+            (c1, "share_gen_pct", "store_share_gen", C["ga"]),
+            (c2, "share_total_pct", "store_share_total", C["zeno"])):
+        with col:
+            st.markdown(f"**{KPIS[key]['name'].replace('Store ', '')}** — stores per band")
+            cut = pd.cut(s[metric].fillna(0), bins=bins, labels=labels)
+            counts = cut.value_counts().reindex(labels).fillna(0)
+            fig = base_fig(300)
+            fig.add_trace(go.Bar(x=labels, y=counts.values, marker=dict(color=color),
+                                 hovertemplate="%{y:.0f} stores<extra>%{x}</extra>"))
+            fig.update_layout(showlegend=False, bargap=0.25)
+            st.plotly_chart(fig, width="stretch")
+            with st.expander("ⓘ definition"):
+                definition(key)
+
+    zero = s[(s["ga_qty"] == 0) | s["share_gen_pct"].isna()]
+    st.markdown(f"**{len(s):,} stores in {month_label(sel)}** · "
+                f"median GA share in generics **{s['share_gen_pct'].median():.0f}%** · "
+                f"<span style='color:{C['crit']};font-weight:650'>{len(zero)} store(s) "
+                f"with zero GoodAid sales</span>", unsafe_allow_html=True)
+    tbl = (s[["store_name", "ga_qty", "gen_qty", "eth_qty",
+              "share_gen_pct", "share_total_pct"]]
+           .rename(columns={"store_name": "Store", "ga_qty": "GA units",
+                            "gen_qty": "Generic units", "eth_qty": "Ethical units",
+                            "share_gen_pct": "GA share in Generic %",
+                            "share_total_pct": "GA share in Total %"})
+           .sort_values("GA share in Generic %", ascending=False))
+    st.dataframe(tbl, width="stretch", hide_index=True,
+                 column_config={
+                     "GA share in Generic %": st.column_config.ProgressColumn(
+                         format="%.0f%%", min_value=0, max_value=100),
+                     "GA share in Total %": st.column_config.ProgressColumn(
+                         format="%.0f%%", min_value=0, max_value=100)})
+
+# ================================================================= margins ==
+with TABS[5]:
+    st.markdown("#### The money GoodAid actually makes")
+    c1, c2, c3 = st.columns(3)
+    kpi_card(c1, "ga_rgm", cur["ga_rgm"], prv["ga_rgm"] if prv is not None else None,
+             fmt_lakh, "₹ lakh")
+    kpi_card(c2, "ga_margin_pct", cur["ga_margin"],
+             prv["ga_margin"] if prv is not None else None, fmt_pct, "%")
+    kpi_card(c3, "ga_rgm_share", cur["rgm_share"],
+             prv["rgm_share"] if prv is not None else None, fmt_pct, "%")
+
+    st.markdown("&nbsp;")
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**GA gross margin earned per month** (₹ lakh)")
+        fig = base_fig()
+        fig.add_trace(go.Bar(x=ov["month"], y=ov["ga_rgm"] / 1e5, name="GA RGM",
+                             marker=dict(color=C["ga"]),
+                             hovertemplate="₹%{y:.1f} L<extra>GA RGM</extra>"))
+        st.plotly_chart(fig, width="stretch")
+        st.caption("⚠ Note: the deck's 'RGM goal' (₹11–30 L) tracks a much narrower "
+                   "number — likely incremental RGM from newly-launched GA SKUs — "
+                   "not total GA gross margin shown here. Mapping to be confirmed "
+                   "with Rohan.")
+    with right:
+        st.markdown("**Margin quality** (%)")
+        fig = base_fig()
+        line(fig, ov, "ga_margin", "GA margin %", C["ga"], pct=True)
+        line(fig, ov, "rgm_share", "GA share of Zeno RGM", C["zeno"], pct=True)
+        st.plotly_chart(fig, width="stretch")
+    with st.expander("ⓘ definitions"):
+        definition("ga_rgm"); definition("ga_margin_pct"); definition("ga_rgm_share")
+
+    st.markdown("#### Promise vs actual (from Milestones, deck slide 20)")
+    live = {"ga_share": f"{cur['ga_share']:.1f}%",
+            "ga_skus_sold": f"{cur['ga_skus_sold']:.0f} sold",
+            "ga_margin_pct": f"{cur['ga_margin']:.1f}%",
+            "ga_rgm": "different basis — see note above"}
+    mt = pd.DataFrame([{
+        "KPI": m["kpi"], "Promise": m["promise"],
+        "Deck actual (Dec 24)": m["deck_actual"],
+        f"Live now ({month_label(cur['month'])}{mtd})": live[m["live_key"]],
+    } for m in MILESTONES])
+    st.dataframe(mt, width="stretch", hide_index=True)
+
+# ============================================================= definitions ==
+with TABS[6]:
+    st.markdown("#### Every number on this dashboard, explained")
+    st.info(VALIDATION_NOTES, icon="✅")
+
+    st.markdown("##### Dec-2025 reconciliation vs the business-review deck")
+    v = VAL.copy()
+    v["computed"] = v["computed"].round(2)
+    v = v.rename(columns={"kpi": "KPI", "computed": "Computed from Redshift",
+                          "deck": "Deck value", "diff_pct": "Diff %", "flag": ""})
+    st.dataframe(v[["", "KPI", "Computed from Redshift", "Deck value", "Diff %"]],
+                 width="stretch", hide_index=True)
+
+    st.markdown("##### Glossary")
+    groups = [
+        ("Revenue & share", ["ga_sales", "zeno_revenue", "ga_share", "ga_share_meds",
+                             "ga_share_nonmeds", "ga_gmv_share"]),
+        ("Composition & assortment", ["comp_coverage", "ga_share_covered",
+                                      "ga_share_generics", "ga_skus_sold"]),
+        ("Consumers", ["ga_consumers", "ga_first_time", "ga_repeat",
+                       "new_zeno_consumers", "ga_capture_new", "ga_cumulative",
+                       "ga_penetration"]),
+        ("Cohorts", ["cohort_retention"]),
+        ("Stores", ["store_share_gen", "store_share_total"]),
+        ("Margins", ["ga_rgm", "ga_margin_pct", "ga_rgm_share"]),
+    ]
+    for title, keys in groups:
+        st.markdown(f"###### {title}")
+        for key in keys:
+            definition(key)
+
+    st.markdown("##### Not in v1 — and why")
+    for item in NOT_IN_V1:
+        st.markdown(
+            f"**{item['kpi']}**"
+            f'<div class="def-box" style="border-left-color:#c3c2b7">'
+            f'{item["why"]}<span class="src">Needed to build it: {item["needs"]}</span></div>',
+            unsafe_allow_html=True)
