@@ -160,14 +160,15 @@ def definition(key: str):
         unsafe_allow_html=True)
 
 
-def kpi_card(col, key, value, prev=None, fmt=fmt_pct, unit="", good_up=True):
+def kpi_card(col, key, value, prev=None, fmt=fmt_pct, unit="", good_up=True,
+             delta_label="MoM"):
     k = KPIS[key]
     delta_html = '<span class="delta-nt">—</span>'
     if prev not in (None, 0) and pd.notna(prev):
         ch = (value - prev) / abs(prev) * 100
         cls = "delta-up" if (ch >= 0) == good_up else "delta-dn"
         arrow = "▲" if ch >= 0 else "▼"
-        delta_html = f'<span class="{cls}">{arrow} {abs(ch):.1f}% MoM</span>'
+        delta_html = f'<span class="{cls}">{arrow} {abs(ch):.1f}% {delta_label}</span>'
     with col:
         st.markdown(
             f'<div class="kpi-card"><div class="lbl">{k["name"]}</div>'
@@ -249,6 +250,33 @@ cur = ov.iloc[-1]
 prv = ov.iloc[-2] if len(ov) > 1 else None
 mtd = " (MTD)" if pd.Timestamp(cur["month"]).to_period("M") == pd.Timestamp.today().to_period("M") else ""
 
+# MTD-fair comparison: when the latest month is incomplete, delta chips compare
+# against the SAME day-window of the previous month (never 29 days vs 31).
+MTD_FAIR, FAIR_LBL = {}, "MoM"
+_mtd_path = DATA / "mtd_compare.parquet"
+if mtd and _mtd_path.exists():
+    _m = pd.read_parquet(_mtd_path).iloc[0]
+    if not _m["month_complete"] and pd.Timestamp(_m["cur_start"]) == pd.Timestamp(cur["month"]):
+        MTD_FAIR = {
+            "ga_sales": _m["prior_ga_rev"],
+            "ga_share": 100 * _m["prior_ga_rev"] / _m["prior_tot_rev"],
+            "ga_gmv_share": 100 * _m["prior_ga_mrp"] / _m["prior_tot_mrp"],
+            "ga_margin_pct": 100 * _m["prior_ga_rgm"] / _m["prior_ga_rev"],
+            "ga_rgm": _m["prior_ga_rgm"],
+            "ga_rgm_share": 100 * _m["prior_ga_rgm"] / _m["prior_tot_rgm"],
+            "ga_skus_sold": _m["prior_ga_skus_sold"],
+            "ga_consumers": _m["prior_ga_consumers"],
+            "ga_first_time": _m["prior_ga_first_time"],
+        }
+        _d1 = pd.Timestamp(_m["prior_start"]).strftime("%-d")
+        _d2 = pd.Timestamp(_m["prior_end"]).strftime("%-d %b")
+        FAIR_LBL = f"vs {_d1}–{_d2}"
+
+
+def fair_prev(key, default):
+    """Same-day-window prior value when the month is MTD, else standard MoM."""
+    return MTD_FAIR.get(key, default)
+
 TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumers",
                 "📈 Cohorts", "🏬 Stores", "💰 Margins & Milestones",
                 "📖 Definitions"])
@@ -256,15 +284,23 @@ TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumer
 # ================================================================ overview ==
 with TABS[0]:
     st.markdown(f"#### {month_label(cur['month'])}{mtd} at a glance")
+    if MTD_FAIR:
+        st.caption(f"⚖️ Month in progress — change chips compare like-for-like "
+                   f"against the same days of last month ({FAIR_LBL.replace('vs ', '')}), "
+                   f"never a partial month against a full one.")
     c1, c2, c3, c4 = st.columns(4)
-    kpi_card(c1, "ga_sales", cur["ga_rev"], prv["ga_rev"] if prv is not None else None,
-             fmt_cr, "₹ Cr")
-    kpi_card(c2, "ga_share", cur["ga_share"], prv["ga_share"] if prv is not None else None,
-             fmt_pct, "%")
-    kpi_card(c3, "ga_gmv_share", cur["gmv_share"], prv["gmv_share"] if prv is not None else None,
-             fmt_pct, "%")
-    kpi_card(c4, "ga_margin_pct", cur["ga_margin"], prv["ga_margin"] if prv is not None else None,
-             fmt_pct, "%")
+    kpi_card(c1, "ga_sales", cur["ga_rev"],
+             fair_prev("ga_sales", prv["ga_rev"] if prv is not None else None),
+             fmt_cr, "₹ Cr", delta_label=FAIR_LBL)
+    kpi_card(c2, "ga_share", cur["ga_share"],
+             fair_prev("ga_share", prv["ga_share"] if prv is not None else None),
+             fmt_pct, "%", delta_label=FAIR_LBL)
+    kpi_card(c3, "ga_gmv_share", cur["gmv_share"],
+             fair_prev("ga_gmv_share", prv["gmv_share"] if prv is not None else None),
+             fmt_pct, "%", delta_label=FAIR_LBL)
+    kpi_card(c4, "ga_margin_pct", cur["ga_margin"],
+             fair_prev("ga_margin_pct", prv["ga_margin"] if prv is not None else None),
+             fmt_pct, "%", delta_label=FAIR_LBL)
 
     st.markdown("&nbsp;")
     left, right = st.columns(2)
@@ -307,7 +343,8 @@ with TABS[1]:
     kpi_card(c3, "ga_share_generics", ccur["ga_share_generics_pct"],
              cprv["ga_share_generics_pct"] if cprv is not None else None, fmt_pct, "%")
     kpi_card(c4, "ga_skus_sold", cur["ga_skus_sold"],
-             prv["ga_skus_sold"] if prv is not None else None, fmt_int, "SKUs")
+             fair_prev("ga_skus_sold", prv["ga_skus_sold"] if prv is not None else None),
+             fmt_int, "SKUs", delta_label=FAIR_LBL)
 
     st.markdown("&nbsp;")
     left, right = st.columns(2)
@@ -342,13 +379,18 @@ with TABS[2]:
     ccur = cons.iloc[-1]; cprv = cons.iloc[-2] if len(cons) > 1 else None
     c1, c2, c3, c4 = st.columns(4)
     kpi_card(c1, "ga_consumers", ccur["ga_consumers"],
-             cprv["ga_consumers"] if cprv is not None else None, fmt_int, "")
+             fair_prev("ga_consumers", cprv["ga_consumers"] if cprv is not None else None),
+             fmt_int, "", delta_label=FAIR_LBL)
     kpi_card(c2, "ga_first_time", ccur["ga_first_time"],
-             cprv["ga_first_time"] if cprv is not None else None, fmt_int, "")
+             fair_prev("ga_first_time", cprv["ga_first_time"] if cprv is not None else None),
+             fmt_int, "", delta_label=FAIR_LBL)
     kpi_card(c3, "ga_cumulative", ccur["cumulative_ga_consumers"],
              cprv["cumulative_ga_consumers"] if cprv is not None else None, fmt_lakh, "lakh")
-    kpi_card(c4, "ga_penetration", ccur["penetration_pct"],
-             cprv["penetration_pct"] if cprv is not None else None, fmt_pct, "%")
+    pen_prev = (100 * MTD_FAIR["ga_consumers"] / cprv["cumulative_ga_consumers"]
+                if MTD_FAIR and cprv is not None else
+                (cprv["penetration_pct"] if cprv is not None else None))
+    kpi_card(c4, "ga_penetration", ccur["penetration_pct"], pen_prev,
+             fmt_pct, "%", delta_label=FAIR_LBL)
 
     st.markdown("&nbsp;")
     left, right = st.columns(2)
@@ -471,12 +513,15 @@ with TABS[4]:
 with TABS[5]:
     st.markdown("#### The money GoodAid actually makes")
     c1, c2, c3 = st.columns(3)
-    kpi_card(c1, "ga_rgm", cur["ga_rgm"], prv["ga_rgm"] if prv is not None else None,
-             fmt_lakh, "₹ lakh")
+    kpi_card(c1, "ga_rgm", cur["ga_rgm"],
+             fair_prev("ga_rgm", prv["ga_rgm"] if prv is not None else None),
+             fmt_lakh, "₹ lakh", delta_label=FAIR_LBL)
     kpi_card(c2, "ga_margin_pct", cur["ga_margin"],
-             prv["ga_margin"] if prv is not None else None, fmt_pct, "%")
+             fair_prev("ga_margin_pct", prv["ga_margin"] if prv is not None else None),
+             fmt_pct, "%", delta_label=FAIR_LBL)
     kpi_card(c3, "ga_rgm_share", cur["rgm_share"],
-             prv["rgm_share"] if prv is not None else None, fmt_pct, "%")
+             fair_prev("ga_rgm_share", prv["rgm_share"] if prv is not None else None),
+             fmt_pct, "%", delta_label=FAIR_LBL)
 
     st.markdown("&nbsp;")
     left, right = st.columns(2)

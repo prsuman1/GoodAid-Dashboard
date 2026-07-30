@@ -218,6 +218,64 @@ order by 1, 2
 """
 
 
+# --------------------------------------------------------------------------- #
+# 6. MTD-fair comparison: current partial month vs the SAME day-window of the
+#    previous month, so delta chips never compare 29 days against 31.
+# --------------------------------------------------------------------------- #
+def sql_window(start: str, end: str) -> str:
+    return f"""
+select
+    sum(case when {IS_GA} then {REV_NET} end)                  as ga_rev,
+    sum({REV_NET})                                             as tot_rev,
+    sum(case when {IS_GA} then s.mrp * s."net-quantity" end)   as ga_mrp,
+    sum(s.mrp * s."net-quantity")                              as tot_mrp,
+    count(distinct case when {IS_GA} then s."drug-id" end)     as ga_skus_sold,
+    count(distinct case when {IS_GA} then s."patient-id" end)  as ga_consumers,
+    sum(case when {IS_GA} then {REV_NET} - {COGS_NET} end)     as ga_rgm,
+    sum({REV_NET} - {COGS_NET})                                as tot_rgm
+from "prod2-generico".sales s
+left join "prod2-generico"."inventory-1" i on s."inventory-id" = i.id
+left join "prod2-generico"."invoice-items-1" ii on i."invoice-item-id" = ii.id
+where s."bill-flag" = 'gross'
+  and s."created-date" between '{start}' and '{end}'
+"""
+
+
+def sql_first_time_window(start: str, end: str) -> str:
+    return f"""
+with fga as (
+    select s."patient-id" as pid, min(s."created-date") as d
+    from "prod2-generico".sales s
+    where s."bill-flag" = 'gross' and {IS_GA} and s."patient-id" is not null
+    group by 1
+)
+select count(*) as ga_first_time from fga where d between '{start}' and '{end}'
+"""
+
+
+def build_mtd_compare(conn) -> pd.DataFrame:
+    data_max = pd.read_sql(
+        'select max("created-date") as d from "prod2-generico".sales '
+        "where \"bill-flag\" = 'gross'", conn)["d"].iloc[0]
+    data_max = pd.Timestamp(data_max)
+    cur_start = data_max.replace(day=1)
+    month_complete = data_max == cur_start + pd.offsets.MonthEnd(0)
+    prior_start = cur_start - pd.offsets.MonthBegin(1)
+    prior_end = min(prior_start + (data_max - cur_start),
+                    prior_start + pd.offsets.MonthEnd(0))
+    rows = {}
+    for tag, s, e in (("cur", cur_start, data_max), ("prior", prior_start, prior_end)):
+        s, e = s.date().isoformat(), pd.Timestamp(e).date().isoformat()
+        agg = pd.read_sql(sql_window(s, e), conn).iloc[0]
+        ft = pd.read_sql(sql_first_time_window(s, e), conn)["ga_first_time"].iloc[0]
+        for col, val in agg.items():
+            rows[f"{tag}_{col}"] = float(val)
+        rows[f"{tag}_ga_first_time"] = float(ft)
+        rows[f"{tag}_start"], rows[f"{tag}_end"] = s, e
+    rows["month_complete"] = bool(month_complete)
+    return pd.DataFrame([rows])
+
+
 def build_composition(df: pd.DataFrame) -> pd.DataFrame:
     df = df.fillna(0)
     covered = df[df["rev_ga"] > 0]
@@ -307,6 +365,12 @@ def main():
     tot = st["ga_qty"] + st["gen_qty"] + st["eth_qty"]
     st["share_total_pct"] = 100 * st["ga_qty"] / tot.where(tot > 0)
     st.to_parquet(DATA / "store_share_monthly.parquet", index=False)
+
+    print("[mtd_compare] running…", flush=True)
+    mtd = build_mtd_compare(conn)
+    mtd.to_parquet(DATA / "mtd_compare.parquet", index=False)
+    print(f"[mtd_compare] windows {mtd['cur_start'][0]}→{mtd['cur_end'][0]} vs "
+          f"{mtd['prior_start'][0]}→{mtd['prior_end'][0]}")
 
     conn.close()
 
