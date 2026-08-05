@@ -288,7 +288,8 @@ EXECGAP, MARCHB = D["execution_gap"], D["march_base"]
 
 TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumers",
                 "📈 Cohorts", "🏬 Stores", "💰 Margins & Milestones",
-                "🚀 Growth Engine", "🧬 SKU Engine", "📖 Definitions"])
+                "🚀 Growth Engine — Actuals", "📐 Growth Engine — Normalized",
+                "🧬 SKU Engine", "📖 Definitions"])
 
 # ================================================================ overview ==
 with TABS[0]:
@@ -571,18 +572,22 @@ with TABS[5]:
     st.dataframe(mt, width="stretch", hide_index=True)
 
 # ============================================================ growth engine ==
-with TABS[6]:
-    st.markdown("#### The TRUE extra margin GoodAid earns for Zeno")
+CONV_BLURB = {
+    "actual": "Real volumes, real rupees — the money GoodAid's growth actually "
+              "put in Zeno's drawer each month.",
+    "normalized": "Every pair's volume frozen at its Jan-2026 level — isolates "
+                  "pure switching progress with volume growth stripped out. "
+                  "This is the convention in Rohan's tracker sheet.",
+}
+
+
+def render_growth(ycol, rcol, conv_lbl, key_sfx):
+    st.markdown(f"#### The TRUE extra margin GoodAid earns for Zeno — "
+                f"{conv_lbl.title()}")
+    st.caption(CONV_BLURB[conv_lbl])
     if GAINS.empty:
         st.info("Run snapshot.py to populate the Growth Engine data.")
     else:
-        variant = st.radio(
-            "Convention",
-            ["Actual mix (real volumes — real ₹ earned)",
-             "Normalized (Jan-26 volume — matches Rohan's tracker sheet)"],
-            horizontal=True)
-        ycol = "gain_rgm_actual" if variant.startswith("Actual") else "gain_rgm_norm"
-        rcol = "gain_rev_actual" if variant.startswith("Actual") else "gain_rev_norm"
         gm_all = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
                                           "gain_rev_norm", "gain_rev_actual"]]
                   .sum().reset_index())
@@ -596,9 +601,7 @@ with TABS[6]:
         gmtd_row = gm.iloc[-1] if g_mtd else None
         glabel = month_label(gcur["month"])
 
-        conv_lbl = "actual" if ycol == "gain_rgm_actual" else "normalized"
-        st.caption(f"Headline month: **{glabel}** (latest complete) · convention: "
-                   f"**{conv_lbl}**. "
+        st.caption(f"Headline month: **{glabel}** (latest complete). "
                    + (f"{month_label(gmtd_row['month'])} MTD so far: "
                       f"₹{gmtd_row[ycol]/1e5:+.2f} L."
                       if gmtd_row is not None else ""))
@@ -636,7 +639,7 @@ with TABS[6]:
             fig.add_hline(y=40, line=dict(color=C["s3"], width=2, dash="dot"),
                           annotation_text="dream ₹40L", annotation_position="top left",
                           annotation_font_color=C["s3"])
-            st.plotly_chart(fig, width="stretch")
+            st.plotly_chart(fig, width="stretch", key=f"gain_chart_{key_sfx}")
             with st.expander("ⓘ definitions"):
                 definition("ga_gain_rgm"); definition("ga_gain_rev")
         with right:
@@ -654,7 +657,7 @@ with TABS[6]:
                      "GA RGM vs base", C["ga"])
                 line(fig, mb.assign(r=mb["zeno_rev_gain_vs_base"] / 1e5), "r",
                      "Zeno revenue vs base", C["s3"], dash="dot")
-                st.plotly_chart(fig, width="stretch")
+                st.plotly_chart(fig, width="stretch", key=f"march_chart_{key_sfx}")
                 med = mb.iloc[-1]
                 st.caption(f"Latest vs Mar-26 — Zeno revenue: meds "
                            f"{med['zeno_rev_med_gain_vs_base']/1e5:+,.1f}L · non-meds "
@@ -667,7 +670,7 @@ with TABS[6]:
         st.markdown("**Pair-level detail** — which switches earn the margin")
         sel_g = st.select_slider("Month", options=sorted(gm["month"]),
                                  value=gcur["month"], format_func=month_label,
-                                 key="gain_month")
+                                 key=f"gain_month_{key_sfx}")
         gp = GAINS[GAINS["month"] == sel_g].copy()
         gp["flags"] = ""
         gp.loc[gp["dead_nga"], "flags"] += "⚠ no NGA baseline "
@@ -680,7 +683,8 @@ with TABS[6]:
                                 "ga_rgm_pu": "GA RGM/unit", "nga_rgm_pu": "NGA RGM/unit",
                                 "gain_rgm_norm": "Additional RGM ₹", "flags": "Notes"})
                .sort_values("Additional RGM ₹", ascending=False))
-        st.dataframe(tbl.round(2), width="stretch", hide_index=True)
+        st.dataframe(tbl.round(2), width="stretch", hide_index=True,
+                     key=f"pair_table_{key_sfx}")
 
         with st.expander("📲 WhatsApp summary — copy & send"):
             wa = (f"*GoodAid Growth — {glabel}* ({conv_lbl})\n"
@@ -692,8 +696,13 @@ with TABS[6]:
                   f"— auto-generated from the GoodAid dashboard")
             st.code(wa, language=None)
 
-# =============================================================== sku engine ==
+with TABS[6]:
+    render_growth("gain_rgm_actual", "gain_rev_actual", "actual", "act")
 with TABS[7]:
+    render_growth("gain_rgm_norm", "gain_rev_norm", "normalized", "norm")
+
+# =============================================================== sku engine ==
+with TABS[8]:
     st.markdown("#### Where GoodAid's margin comes from — established vs new SKUs")
     if SKUAGE.empty:
         st.info("Run snapshot.py to populate the SKU Engine data.")
@@ -768,7 +777,7 @@ with TABS[7]:
                 width="stretch", hide_index=True)
 
 # ============================================================= definitions ==
-with TABS[8]:
+with TABS[9]:
     st.markdown("#### Every number on this dashboard, explained")
     st.info(VALIDATION_NOTES, icon="✅")
 
