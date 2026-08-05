@@ -578,7 +578,12 @@ with TABS[6]:
     else:
         gm = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
                                       "gain_rev_actual"]].sum().reset_index())
-        gm["cum_rgm"] = gm["gain_rgm_norm"].cumsum()
+        gm["cum_rgm"] = gm["gain_rgm_norm"].cumsum()   # cumulative = since Feb-26, pre-filter
+        gm = gm[(gm["month"] >= start) & (gm["month"] <= end)]   # sidebar month range
+        if gm.empty:
+            gm = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
+                                          "gain_rev_actual"]].sum().reset_index())
+            gm["cum_rgm"] = gm["gain_rgm_norm"].cumsum()
         g_mtd = gm["month"].max().to_period("M") == pd.Timestamp.today().to_period("M")
         # hero cards headline the latest COMPLETE month; MTD noted separately
         gcur = gm.iloc[-2] if (g_mtd and len(gm) > 1) else gm.iloc[-1]
@@ -635,6 +640,7 @@ with TABS[6]:
             else:
                 mb = MARCHB.copy()
                 mb = mb[mb["month"] < pd.Timestamp.today().to_period("M").start_time]
+                mb = mb[(mb["month"] >= start) & (mb["month"] <= end)]
                 fig = base_fig()
                 line(fig, mb.assign(z=mb["zeno_rgm_gain_vs_base"] / 1e5), "z",
                      "Zeno RGM vs base", C["zeno"])
@@ -686,7 +692,9 @@ with TABS[7]:
     if SKUAGE.empty:
         st.info("Run snapshot.py to populate the SKU Engine data.")
     else:
-        sk = SKUAGE.copy()
+        sk = SKUAGE[(SKUAGE["month"] >= start) & (SKUAGE["month"] <= end)].copy()
+        if sk.empty:
+            sk = SKUAGE.copy()
         scur = sk.iloc[-1]
         s_mtd = sk["month"].max().to_period("M") == pd.Timestamp.today().to_period("M")
         c1, c2, c3, c4 = st.columns(4)
