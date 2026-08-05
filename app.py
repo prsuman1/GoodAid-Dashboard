@@ -576,49 +576,55 @@ with TABS[6]:
     if GAINS.empty:
         st.info("Run snapshot.py to populate the Growth Engine data.")
     else:
-        gm = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
-                                      "gain_rev_actual"]].sum().reset_index())
-        gm["cum_rgm"] = gm["gain_rgm_norm"].cumsum()   # cumulative = since Feb-26, pre-filter
-        gm = gm[(gm["month"] >= start) & (gm["month"] <= end)]   # sidebar month range
+        variant = st.radio(
+            "Convention",
+            ["Actual mix (real volumes — real ₹ earned)",
+             "Normalized (Jan-26 volume — matches Rohan's tracker sheet)"],
+            horizontal=True)
+        ycol = "gain_rgm_actual" if variant.startswith("Actual") else "gain_rgm_norm"
+        rcol = "gain_rev_actual" if variant.startswith("Actual") else "gain_rev_norm"
+        gm_all = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
+                                          "gain_rev_norm", "gain_rev_actual"]]
+                  .sum().reset_index())
+        gm_all["cum_rgm"] = gm_all[ycol].cumsum()      # cumulative since Feb-26
+        gm = gm_all[(gm_all["month"] >= start) & (gm_all["month"] <= end)]
         if gm.empty:
-            gm = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
-                                          "gain_rev_actual"]].sum().reset_index())
-            gm["cum_rgm"] = gm["gain_rgm_norm"].cumsum()
+            gm = gm_all
         g_mtd = gm["month"].max().to_period("M") == pd.Timestamp.today().to_period("M")
         # hero cards headline the latest COMPLETE month; MTD noted separately
         gcur = gm.iloc[-2] if (g_mtd and len(gm) > 1) else gm.iloc[-1]
         gmtd_row = gm.iloc[-1] if g_mtd else None
         glabel = month_label(gcur["month"])
 
-        st.caption(f"Headline month: **{glabel}** (latest complete). "
+        conv_lbl = "actual" if ycol == "gain_rgm_actual" else "normalized"
+        st.caption(f"Headline month: **{glabel}** (latest complete) · convention: "
+                   f"**{conv_lbl}**. "
                    + (f"{month_label(gmtd_row['month'])} MTD so far: "
-                      f"₹{gmtd_row['gain_rgm_norm']/1e5:+.2f} L."
+                      f"₹{gmtd_row[ycol]/1e5:+.2f} L."
                       if gmtd_row is not None else ""))
         c1, c2, c3, c4 = st.columns(4)
-        kpi_card(c1, "ga_gain_rgm", gcur["gain_rgm_norm"], None, fmt_lakh, "₹ lakh")
+        kpi_card(c1, "ga_gain_rgm", gcur[ycol], None, fmt_lakh, "₹ lakh")
         with c2:
-            cum_latest = gm["cum_rgm"].iloc[-1]
+            cum_latest = gm_all["cum_rgm"].iloc[-1]
             st.markdown(
                 f'<div class="kpi-card"><div class="lbl">Cumulative since Feb-26</div>'
                 f'<div class="val">{cum_latest/1e5:,.2f}<span class="unit"> ₹ lakh</span></div>'
-                f'<span class="delta-nt">incl. current MTD</span></div>', unsafe_allow_html=True)
+                f'<span class="delta-nt">{conv_lbl} · incl. current MTD</span></div>',
+                unsafe_allow_html=True)
         with c3:
-            pct20 = 100 * gcur["gain_rgm_norm"] / 20e5
+            pct20 = 100 * gcur[ycol] / 20e5
             st.markdown(
                 f'<div class="kpi-card"><div class="lbl">% of ₹20L monthly goal</div>'
                 f'<div class="val">{pct20:,.1f}<span class="unit"> %</span></div>'
                 f'<span class="delta-nt">aspiration: ₹40L (Chasing Dream)</span></div>',
                 unsafe_allow_html=True)
-        kpi_card(c4, "ga_gain_rev", gcur["gain_rev_actual"], None, fmt_lakh, "₹ lakh")
+        kpi_card(c4, "ga_gain_rev", gcur[rcol], None, fmt_lakh, "₹ lakh")
 
         st.markdown("&nbsp;")
         left, right = st.columns(2)
         with left:
             st.markdown("**Additional Zeno RGM per month** (₹ lakh) — "
                         "*Rohan's vocabulary: Real − Plan = Additional*")
-            variant = st.radio("Convention", ["Normalized (Jan-26 volume)", "Actual mix"],
-                               horizontal=True, label_visibility="collapsed")
-            ycol = "gain_rgm_norm" if variant.startswith("Norm") else "gain_rgm_actual"
             fig = base_fig()
             fig.add_trace(go.Bar(x=gm["month"], y=gm[ycol] / 1e5, name="Additional RGM",
                                  marker=dict(color=C["ga"]),
@@ -677,10 +683,10 @@ with TABS[6]:
         st.dataframe(tbl.round(2), width="stretch", hide_index=True)
 
         with st.expander("📲 WhatsApp summary — copy & send"):
-            wa = (f"*GoodAid Growth — {glabel}*\n"
-                  f"Additional Zeno RGM: ₹{gcur['gain_rgm_norm']/1e5:.2f} L "
-                  f"({100*gcur['gain_rgm_norm']/20e5:.0f}% of ₹20L goal)\n"
-                  f"Cumulative since Feb-26: ₹{gcur['cum_rgm']/1e5:.2f} L\n"
+            wa = (f"*GoodAid Growth — {glabel}* ({conv_lbl})\n"
+                  f"Additional Zeno RGM: ₹{gcur[ycol]/1e5:.2f} L "
+                  f"({100*gcur[ycol]/20e5:.0f}% of ₹20L goal)\n"
+                  f"Cumulative since Feb-26: ₹{cum_latest/1e5:.2f} L\n"
                   f"Top pair: {tbl.iloc[0]['GoodAid SKU']} "
                   f"(₹{tbl.iloc[0]['Additional RGM ₹']/1e3:.0f}k)\n"
                   f"— auto-generated from the GoodAid dashboard")
