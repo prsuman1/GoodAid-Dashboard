@@ -1,0 +1,48 @@
+ga_drug_id,ga_name,ga_company,group_id,nga_drug_id,nga_name,nga_group_id,type,group_match
+491519,Trypgood 10mg Tablet 10s-Gaid,GOODAID,4d81fe225285f922eb83c50eba0e816f,204005,Tryptinol 10mg Tablet 10s,4d81fe225285f922eb83c50eba0e816f,generic,YES
+754396,Goodaid Pain Relief Spray 75 gm,GOODAID,4a1f8432ac6e48450e714af4037f41e9,398279,Omnigel Spray 75gm,4a1f8432ac6e48450e714af4037f41e9,otc,YES
+754770,Goodaid Knee Cap 1s-Gaid S,GOODAID,0f9926c5b55abbee795912d1c2d44a08,506517,Braceon Knee Cap 1s S,0f9926c5b55abbee795912d1c2d44a08,surgical,YES
+754776,Goodaid Knee Cap 1s-Gaid M,GOODAID,0477f0a00c0b8e0fc297edaed64c53ba,506515,Braceon Knee Cap 1s M,436cf26621b5997cae5d0a7b401a2af1,surgical,NO
+754777,Goodaid Knee Cap 1s-Gaid L,GOODAID,,506514,Braceon Knee Cap 1s L,7c190d633986199ac85e4d16a2bfb1a2,surgical,NO
+754778,Goodaid Knee Cap 1s-Gaid XL,GOODAID,,506516,Braceon Knee Cap 1s XL,47b87f4454b613a666ab7a8c08df2742,surgical,NO
+754779,Goodaid Knee Cap 1s-Gaid XXL,GOODAID,58d4325fab996de1af2672b21efdafd8,506560,Braceon Knee Cap 1s XXL,58d4325fab996de1af2672b21efdafd8,surgical,YES
+754780,Goodaid Lumbo Sacral Belt 1s-Gaid M,GOODAID,77e9a31e8e97e3a1d8608a476708a424,506513,Braceon Lumbo Sacral Belt 1s M,77e9a31e8e97e3a1d8608a476708a424,surgical,YES
+754781,Goodaid Lumbo Sacral Belt L 1s-Gaid L,GOODAID,199365c854c9dc595cf7d36d45c4a15e,506512,Braceon Lumbo Sacral Belt 1s L,aba5ff644dfffcbd558a05917e84476f,surgical,NO
+754782,Goodaid Lumbo Sacral Belt 1s-Gaid XL,GOODAID,0ea9bc2b58959f9c05283d9725665512,506559,Braceon Lumbo Sacral Belt 1s XL,0ea9bc2b58959f9c05283d9725665512,surgical,YES
+491529,Esopraid 20mg Tablet 10s-Gaid,GOODAID,f8e843bb5fbda3ca704ae60163c0ddbc,385167,Esomi 20mg Tablet 10s,f8e843bb5fbda3ca704ae60163c0ddbc,generic,YES
+756004,Aidgrel 60mg Tablet 14s-Gaid,GOODAID,0ce20b3966f5ea0cc6fc4841cce62cf8,491454,Ticagrace 60 mg Tablet 14s,0ce20b3966f5ea0cc6fc4841cce62cf8,generic,YES
+755945,Jovitrol CCM Tablet 40s-Gaid,GOODAID,43577754119602cee0551f94fbd39837,489694,Healings CCM Tablet 40s,43577754119602cee0551f94fbd39837,generic,YES
+756041,Ketogood Z Anti Dandruff Shampoo 100 ml-Gaid.,,,402122,Ketoscalp Anti Dandruff Shampoo 100ml,99f1fc091dc8a08eaee061532cbd97d6,generic,NO
+755944,Ketogood 2% Shampoo 100ml,GOODAID,cf0b9485a81343f060ba42a89d490cbb,402774,Ketocip 2% Shampoo 100ml,cf0b9485a81343f060ba42a89d490cbb,generic,YES
+491790,Goodvastatin AV 150/20mg Capsule 10s-Gaid,GOODAID,34efac6f64c91d88651a2793f0d84831,75415,Ecosprin AV 150/20mg Capsule 10s,34efac6f64c91d88651a2793f0d84831,ethical,YES
+491794,Goodvastatin AV 150/10mg Capsule 15s-Gaid,GOODAID,76ef9af2b0faf5dcecc1e7d9d40a999f,75409,Ecosprin AV 150/10mg Capsule 15s,76ef9af2b0faf5dcecc1e7d9d40a999f,ethical,YES
+491321,Goodprazole 20mg Tablet 10s-Gaid,GOODAID,afb90a7deff37f93f3998f502fc0ba8a,489448,Pentab 20mg Tablet 15s,afb90a7deff37f93f3998f502fc0ba8a,generic,YES
+758189,Goodaid Ortho Heating Pad 1s Regular - Gaid,GOODAID,1800c548c1f297fabaf355cdbeaff454,506558,Braceon Ortho Heating Pad 1s Regular,1800c548c1f297fabaf355cdbeaff454,surgical,YES
+508281,Nifegood Retard 10mg Tablet 15's,GOODAID,9bb79d46099e55bd031f5ffbbfcddd22,408000,Nefidinol Retard 10mg Tablet 10s,9bb79d46099e55bd031f5ffbbfcddd22,generic,YES
+524423,Gliclagood MP 60mg Tablet 10's-Gaid,,,518233,Trigliclaglaze 60mg SR Tablet 15s,40687d49e8b9051e8ce2890face71af8,generic,NO
+756119,Goodeyes CMC 1% Eye Drop 10ml-Gaid,GOODAID,27ce0dfcc614678855420afff60e5882,424661,Loc Tears Fusion Eye Drop 10ml,27ce0dfcc614678855420afff60e5882,ethical,YES
+757913,Goodeyes HA 0.1% Eye Drop 10 ml-Gaid,GOODAID,eb9b6c734b854d40b777a4577b58b80f,521194,Optibex Lube Eye Drop 10ml,eb9b6c734b854d40b777a4577b58b80f,generic,YES
+757914,Goodeyes Ultra Gel Eye Drop 10 ml-Gaid,GOODAID,75d70fb01b497ba52c2695e66023bd7c,498995,Polyemoise Eye Drop 10ml,660300a0f4f41c235e2aab08492e32da,generic,NO
+757928,Forsonide 200mcg Inhaler 120 MDI-Gaid,,,95339,Foracort 200mcg Inhaler 120 MDI,25a74bd8d5c6014dc511d15286bd9ce0,ethical,NO
+756042,Goodgliptin Trio Tablet 10s-Gaid,,,505029,Vildanol DM 10/100/500mg Tablet 10s,d0f245e3924834e472301876a135a41f,generic,NO
+757931,Goodconazole 130mg Capsule 10s-Gaid,GOODAID,4faf6def1a4bc30bd84f4bee640ff2a6,504600,Itaros SB 130 Capsule 10s,4faf6def1a4bc30bd84f4bee640ff2a6,generic,YES
+758177,Germiaid Antiseptic Liquid 100mlGaid,GOODAID,482942bb4b72932e74613c9e483a4141,485218,Dettol Antiseptic Liquid 125ml,eb79ee46311c06659397db10574c359c,general,NO
+758178,Germiaid Antiseptic Liquid 500mlGaid,GOODAID,482942bb4b72932e74613c9e483a4141,485218,Dettol Antiseptic Liquid 550ml,eb79ee46311c06659397db10574c359c,general,NO
+758254,Neevayu Karela Jamun Juice 1000ml-Gaid,,,509283,Zandu Karela Jamun Juice 1000ml,01dfed8509ceb3e913830aa181fc15da,ayurvedic,NO
+758120,Neevayu Amla Juice 1000ml-Gaid,,,519887,Soham Siddhatatvam Amla Juice 1ltr,2727e9c792cf115aadae73d106b7b709,ayurvedic,NO
+758031,Neevayu Chyavanprash Avaleha 500gm-Gaid,,,440013,Zandu Avaleha Chyawanprash 450gm,0a7d41b1b3f244ea9de734c7452d56e6,discontinued-products,NO
+490959,Goodfinast Tablet 10s-Gaid,GOODAID,d4b704a70730b62337305ad76e82e4e8,399181,Finostar 1mg Tablet 10s,d4b704a70730b62337305ad76e82e4e8,generic,YES
+491796,Prasuaid 10mg Tablet 10s-Gaid,,,385089,Prasunol 10mg Tablet 10s,ea80679aa67f19a7df9031812a4e9334,generic,NO
+758113,Gliaid M3/850 PR Tablet 10s - Gaid,,,508903,Glycoheal GP 3/850mg PR Tablet 10s,759b0b9a74fc292b4003042fabe73799,generic,NO
+758117,Neevayu Triphala Churna 100gm- Gaid,,,400343,Baidyanath Triphala Churn 100gm,da37b183c8433db6a34c69201bd6bc9e,ayurvedic,NO
+758110,Cilnigood TM 25mg Tablet 10s-Gaid,,,518176,Metopole Trio 25mg ER Tablet 10s,5d99474940382f1364563b694a93ae32,generic,NO
+758111,Bisolaid T 2.5/40 mg Tablet 10s-Gaid,,,518191,Telkonol BS 2.5mg Tablet 10s,93116ead19a12330fb6f5577ae50c11f,generic,NO
+758112,Bisolaid T 5mg/40mg Tablet 10s-Gaid,,,520982,Telkonol BS 5/40mg Tablet 10s,65e21fcb80b1c329ed33b90589517bea,generic,NO
+756095,Nifegood Retard 30mg Tablet 10s- Gaid,GOODAID,a75a322da4984eb7b9d957417c225db8,493507,Nicardia XL 30mg Tablet 15s,a75a322da4984eb7b9d957417c225db8,ethical,YES
+755668,Skular Plus Tablet 60s-Gaid,,,519274,CF Cimvus Fresh Tablet 60s,018ee18a81a06161b7a6781cb0b5168d,otc,NO
+522304,Goodaid Vitamin D3 600iu Capsules 60's-Gaid -,,,500793,HK Vitals Vitamin D3 Capsule 60s,2b2e092ae7e786b86d43b3b34a670df6,otc,NO
+755628,Goodaid Ashwagandha KSM-66 500mg Capsule 60's,,,754695,HK Vital Ashwagandha Plus 500mg Tablet 60s,a2f939a61c45b68798c71dd61c801b85,ayurvedic,NO
+488152,Zincogood Tablet 15's-Gaid,,,375505,Zincovit Tablet 15s,39969ae897878a94ede667d52147d437,ethical,NO
+521789,Goodaid White Petrolum Jelly 100ml - Gaid,,,519461,Arihant Vintocare White Petroleum Medicated Jelly 100ml,2da34670f9f289eb192999f2261ac672,general,NO
+520670,Goodaid Glucose D Powder 200gm-Gaid,,,499768,Omkars Glucose D Orange Powder 200gm,35d2163fd8f6f7a6e173eceb4483d924,otc,NO
+524422,Gliaid MV 1.3mg SR Tablet 10's-Gaid,,,519838,Glymia VM 1mg SR Tablet 10's,b7462df582859d56ea790d6518107709,generic,NO

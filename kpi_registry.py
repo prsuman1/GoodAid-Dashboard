@@ -261,6 +261,66 @@ KPIS = {
         "status": "assumption",
         "note": "New KPI, requested 2026-07-24.",
     },
+    # ------------------------------------------------------------- V2 growth
+    "ga_gain_rgm": {
+        "name": "Additional Zeno RGM due to GA Growth (₹)",
+        "plain": "When a customer buys GoodAid instead of the branded/generic "
+                 "product it replaces, Zeno usually earns MORE margin — but not "
+                 "the whole GoodAid margin, because the old product was already "
+                 "earning something. This number is the TRUE extra margin Zeno "
+                 "makes because of GoodAid's growth: GoodAid units sold × (GA "
+                 "margin per unit − the replaced product's margin per unit).",
+        "formula": "Σ over GA↔NGA pairs: ga_qty × (ga_rgm_per_unit − nga_rgm_per_unit); "
+                   "normalized variant holds each pair's volume at its Jan-26 level",
+        "source": "sales (47 GA↔NGA pairs from GA_NGA_Group_Mapping)",
+        "status": "verified",
+        "note": "Reproduces Rohan's tracker sheet EXACTLY (Feb 20,380 · Mar 52,070 · "
+                "Apr 89,439 — 0.0% diff). Includes returns (no gross filter), "
+                "matching the original convention.",
+    },
+    "ga_gain_rev": {
+        "plain": "The revenue Zeno gives up for that extra margin — GoodAid "
+                 "sells cheaper than the brands it replaces, so revenue falls "
+                 "slightly while margin rises. This is the price of the trade.",
+        "name": "Revenue Trade-off from GA Growth (₹)",
+        "formula": "Σ ga_qty × (ga_selling_price_per_unit − nga_selling_price_per_unit) — usually negative",
+        "source": "sales (same pairs)",
+        "status": "verified",
+        "note": "",
+    },
+    "march_base_gain": {
+        "name": "Gain vs March-26 Base",
+        "plain": "Rohan's fixed-base view: freeze March 2026 as the reference "
+                 "month, then show how much higher (or lower) each following "
+                 "month's RGM and revenue are vs that base — overall and split "
+                 "meds vs non-meds. The base resets every March.",
+        "formula": "month value − March-2026 value, per metric (Zeno & GA; RGM & revenue; meds/non-meds)",
+        "source": "derived from monthly overview",
+        "status": "assumption",
+        "note": "Definition from V2 meeting (Suman's typed note, 31:54 in recording).",
+    },
+    "old_new_split": {
+        "name": "RGM Split — Old vs New SKUs",
+        "plain": "GoodAid's margin split by product age: OLD products (launched "
+                 "more than 6 months ago — the stable base) vs NEW products "
+                 "(≤6 months — the growth engine). Shows whether growth is "
+                 "coming from new launches or the established range.",
+        "formula": "GA RGM per month split by SKU age; age = months since first-ever sale; old = age > 6",
+        "source": "sales (GA drug-level monthly)",
+        "status": "assumption",
+        "note": "Age anchored on FIRST SALE in data (Rohan's stated rule: old = >6 months). "
+                "Alternative anchor (warehouse arrival date) available if preferred.",
+    },
+    "execution_gap": {
+        "name": "Launch Execution Gap",
+        "plain": "Products that arrived at the warehouse but are NOT actually "
+                 "selling in stores. Every SKU here is invested money earning "
+                 "nothing yet — the fastest RGM wins are usually in this list.",
+        "formula": "SKUs in the WH connectivity tracker with no sales in the last 90 days",
+        "source": "GAID New Drug Connectivity Sheet (cached copy) × sales",
+        "status": "assumption",
+        "note": "Connectivity sheet cached at snapshot time; refresh the cache to update arrivals.",
+    },
 }
 
 # Milestones panel — promises from deck slide 20 ("Milestones 2024"), static.

@@ -121,9 +121,15 @@ def load():
     d = {name: pd.read_parquet(DATA / f"{name}.parquet") for name in
          ["monthly_overview", "composition_monthly", "consumers_monthly",
           "cohort_retention", "cohort_base", "store_share_monthly", "validation"]}
+    for name in ("ga_actuals_monthly", "sku_age_monthly", "execution_gap",
+                 "march_base"):                       # V2 tables (optional)
+        p = DATA / f"{name}.parquet"
+        d[name] = pd.read_parquet(p) if p.exists() else pd.DataFrame()
     for key in ("monthly_overview", "composition_monthly", "consumers_monthly",
-                "store_share_monthly"):
-        d[key]["month"] = pd.to_datetime(d[key]["month"])
+                "store_share_monthly", "ga_actuals_monthly", "sku_age_monthly",
+                "march_base"):
+        if len(d[key]) and "month" in d[key].columns:
+            d[key]["month"] = pd.to_datetime(d[key]["month"])
     meta = json.loads((DATA / "snapshot_meta.json").read_text())
     return d, meta
 
@@ -277,9 +283,12 @@ def fair_prev(key, default):
     """Same-day-window prior value when the month is MTD, else standard MoM."""
     return MTD_FAIR.get(key, default)
 
+GAINS, SKUAGE = D["ga_actuals_monthly"], D["sku_age_monthly"]
+EXECGAP, MARCHB = D["execution_gap"], D["march_base"]
+
 TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumers",
                 "📈 Cohorts", "🏬 Stores", "💰 Margins & Milestones",
-                "📖 Definitions"])
+                "🚀 Growth Engine", "🧬 SKU Engine", "📖 Definitions"])
 
 # ================================================================ overview ==
 with TABS[0]:
@@ -532,10 +541,9 @@ with TABS[5]:
                              marker=dict(color=C["ga"]),
                              hovertemplate="₹%{y:.1f} L<extra>GA RGM</extra>"))
         st.plotly_chart(fig, width="stretch")
-        st.caption("⚠ Note: the deck's 'RGM goal' (₹11–30 L) tracks a much narrower "
-                   "number — likely incremental RGM from newly-launched GA SKUs — "
-                   "not total GA gross margin shown here. Mapping to be confirmed "
-                   "with Rohan.")
+        st.caption("Note: the deck's 'RGM goal' (₹11–30 L) is the INCREMENTAL "
+                   "'Additional Zeno RGM' — now tracked properly in the "
+                   "🚀 Growth Engine tab — not the total GA gross margin shown here.")
     with right:
         st.markdown("**Margin quality** (%)")
         fig = base_fig()
@@ -546,10 +554,15 @@ with TABS[5]:
         definition("ga_rgm"); definition("ga_margin_pct"); definition("ga_rgm_share")
 
     st.markdown("#### Promise vs actual (from Milestones, deck slide 20)")
+    if not GAINS.empty:
+        _g = GAINS.groupby("month")["gain_rgm_norm"].sum()
+        rgm_live = f"₹{_g.iloc[-1]/1e5:.2f} L Additional RGM ({month_label(_g.index[-1])})"
+    else:
+        rgm_live = "see 🚀 Growth Engine"
     live = {"ga_share": f"{cur['ga_share']:.1f}%",
             "ga_skus_sold": f"{cur['ga_skus_sold']:.0f} sold",
             "ga_margin_pct": f"{cur['ga_margin']:.1f}%",
-            "ga_rgm": "different basis — see note above"}
+            "ga_rgm": rgm_live}
     mt = pd.DataFrame([{
         "KPI": m["kpi"], "Promise": m["promise"],
         "Deck actual (Dec 24)": m["deck_actual"],
@@ -557,8 +570,191 @@ with TABS[5]:
     } for m in MILESTONES])
     st.dataframe(mt, width="stretch", hide_index=True)
 
-# ============================================================= definitions ==
+# ============================================================ growth engine ==
 with TABS[6]:
+    st.markdown("#### The TRUE extra margin GoodAid earns for Zeno")
+    if GAINS.empty:
+        st.info("Run snapshot.py to populate the Growth Engine data.")
+    else:
+        gm = (GAINS.groupby("month")[["gain_rgm_norm", "gain_rgm_actual",
+                                      "gain_rev_actual"]].sum().reset_index())
+        gm["cum_rgm"] = gm["gain_rgm_norm"].cumsum()
+        g_mtd = gm["month"].max().to_period("M") == pd.Timestamp.today().to_period("M")
+        # hero cards headline the latest COMPLETE month; MTD noted separately
+        gcur = gm.iloc[-2] if (g_mtd and len(gm) > 1) else gm.iloc[-1]
+        gmtd_row = gm.iloc[-1] if g_mtd else None
+        glabel = month_label(gcur["month"])
+
+        st.caption(f"Headline month: **{glabel}** (latest complete). "
+                   + (f"{month_label(gmtd_row['month'])} MTD so far: "
+                      f"₹{gmtd_row['gain_rgm_norm']/1e5:+.2f} L."
+                      if gmtd_row is not None else ""))
+        c1, c2, c3, c4 = st.columns(4)
+        kpi_card(c1, "ga_gain_rgm", gcur["gain_rgm_norm"], None, fmt_lakh, "₹ lakh")
+        with c2:
+            cum_latest = gm["cum_rgm"].iloc[-1]
+            st.markdown(
+                f'<div class="kpi-card"><div class="lbl">Cumulative since Feb-26</div>'
+                f'<div class="val">{cum_latest/1e5:,.2f}<span class="unit"> ₹ lakh</span></div>'
+                f'<span class="delta-nt">incl. current MTD</span></div>', unsafe_allow_html=True)
+        with c3:
+            pct20 = 100 * gcur["gain_rgm_norm"] / 20e5
+            st.markdown(
+                f'<div class="kpi-card"><div class="lbl">% of ₹20L monthly goal</div>'
+                f'<div class="val">{pct20:,.1f}<span class="unit"> %</span></div>'
+                f'<span class="delta-nt">aspiration: ₹40L (Chasing Dream)</span></div>',
+                unsafe_allow_html=True)
+        kpi_card(c4, "ga_gain_rev", gcur["gain_rev_actual"], None, fmt_lakh, "₹ lakh")
+
+        st.markdown("&nbsp;")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Additional Zeno RGM per month** (₹ lakh) — "
+                        "*Rohan's vocabulary: Real − Plan = Additional*")
+            variant = st.radio("Convention", ["Normalized (Jan-26 volume)", "Actual mix"],
+                               horizontal=True, label_visibility="collapsed")
+            ycol = "gain_rgm_norm" if variant.startswith("Norm") else "gain_rgm_actual"
+            fig = base_fig()
+            fig.add_trace(go.Bar(x=gm["month"], y=gm[ycol] / 1e5, name="Additional RGM",
+                                 marker=dict(color=C["ga"]),
+                                 hovertemplate="₹%{y:.2f} L<extra>Additional RGM</extra>"))
+            line(fig, gm.assign(cl=gm["cum_rgm"] / 1e5), "cl", "Cumulative", C["zeno"])
+            fig.add_hline(y=20, line=dict(color=C["s4"], width=2, dash="dot"),
+                          annotation_text="goal ₹20L", annotation_position="top left",
+                          annotation_font_color=C["s4"])
+            fig.add_hline(y=40, line=dict(color=C["s3"], width=2, dash="dot"),
+                          annotation_text="dream ₹40L", annotation_position="top left",
+                          annotation_font_color=C["s3"])
+            st.plotly_chart(fig, width="stretch")
+            with st.expander("ⓘ definitions"):
+                definition("ga_gain_rgm"); definition("ga_gain_rev")
+        with right:
+            st.markdown("**Gain vs March-26 base** (₹ lakh) — *Req 2, resets every March*")
+            if MARCHB.empty:
+                st.info("March-base table not yet built.")
+            else:
+                mb = MARCHB.copy()
+                mb = mb[mb["month"] < pd.Timestamp.today().to_period("M").start_time]
+                fig = base_fig()
+                line(fig, mb.assign(z=mb["zeno_rgm_gain_vs_base"] / 1e5), "z",
+                     "Zeno RGM vs base", C["zeno"])
+                line(fig, mb.assign(g=mb["ga_rgm_gain_vs_base"] / 1e5), "g",
+                     "GA RGM vs base", C["ga"])
+                line(fig, mb.assign(r=mb["zeno_rev_gain_vs_base"] / 1e5), "r",
+                     "Zeno revenue vs base", C["s3"], dash="dot")
+                st.plotly_chart(fig, width="stretch")
+                med = mb.iloc[-1]
+                st.caption(f"Latest vs Mar-26 — Zeno revenue: meds "
+                           f"{med['zeno_rev_med_gain_vs_base']/1e5:+,.1f}L · non-meds "
+                           f"{med['zeno_rev_nonmed_gain_vs_base']/1e5:+,.1f}L · GA meds "
+                           f"{med['ga_rev_med_gain_vs_base']/1e5:+,.1f}L · GA non-meds "
+                           f"{med['ga_rev_nonmed_gain_vs_base']/1e5:+,.1f}L")
+                with st.expander("ⓘ definition"):
+                    definition("march_base_gain")
+
+        st.markdown("**Pair-level detail** — which switches earn the margin")
+        sel_g = st.select_slider("Month", options=sorted(gm["month"]),
+                                 value=gcur["month"], format_func=month_label,
+                                 key="gain_month")
+        gp = GAINS[GAINS["month"] == sel_g].copy()
+        gp["flags"] = ""
+        gp.loc[gp["dead_nga"], "flags"] += "⚠ no NGA baseline "
+        gp.loc[gp["ga_pu_src"] == "fallback", "flags"] += "↩ GA price from prior month "
+        gp.loc[gp["pair_excluded_no_jan"], "flags"] += "✕ no Jan volume"
+        tbl = (gp[["ga_name", "nga_name", "ga_qty", "nga_qty", "ga_rgm_pu",
+                   "nga_rgm_pu", "gain_rgm_norm", "flags"]]
+               .rename(columns={"ga_name": "GoodAid SKU", "nga_name": "Replaces (NGA)",
+                                "ga_qty": "GA qty", "nga_qty": "NGA qty",
+                                "ga_rgm_pu": "GA RGM/unit", "nga_rgm_pu": "NGA RGM/unit",
+                                "gain_rgm_norm": "Additional RGM ₹", "flags": "Notes"})
+               .sort_values("Additional RGM ₹", ascending=False))
+        st.dataframe(tbl.round(2), width="stretch", hide_index=True)
+
+        with st.expander("📲 WhatsApp summary — copy & send"):
+            wa = (f"*GoodAid Growth — {glabel}*\n"
+                  f"Additional Zeno RGM: ₹{gcur['gain_rgm_norm']/1e5:.2f} L "
+                  f"({100*gcur['gain_rgm_norm']/20e5:.0f}% of ₹20L goal)\n"
+                  f"Cumulative since Feb-26: ₹{gcur['cum_rgm']/1e5:.2f} L\n"
+                  f"Top pair: {tbl.iloc[0]['GoodAid SKU']} "
+                  f"(₹{tbl.iloc[0]['Additional RGM ₹']/1e3:.0f}k)\n"
+                  f"— auto-generated from the GoodAid dashboard")
+            st.code(wa, language=None)
+
+# =============================================================== sku engine ==
+with TABS[7]:
+    st.markdown("#### Where GoodAid's margin comes from — established vs new SKUs")
+    if SKUAGE.empty:
+        st.info("Run snapshot.py to populate the SKU Engine data.")
+    else:
+        sk = SKUAGE.copy()
+        scur = sk.iloc[-1]
+        s_mtd = sk["month"].max().to_period("M") == pd.Timestamp.today().to_period("M")
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.markdown(
+                f'<div class="kpi-card"><div class="lbl">Old-SKU RGM (>6 mo)</div>'
+                f'<div class="val">{scur["rgm_old"]/1e5:,.1f}<span class="unit"> ₹ L</span></div>'
+                f'<span class="delta-nt">{month_label(scur["month"])}{" (MTD)" if s_mtd else ""}</span></div>',
+                unsafe_allow_html=True)
+        with c2:
+            st.markdown(
+                f'<div class="kpi-card"><div class="lbl">New-SKU RGM (≤6 mo)</div>'
+                f'<div class="val">{scur["rgm_new"]/1e5:,.1f}<span class="unit"> ₹ L</span></div>'
+                f'<span class="delta-nt">new-launch contribution</span></div>',
+                unsafe_allow_html=True)
+        share_new = 100 * scur["rgm_new"] / (scur["rgm_new"] + scur["rgm_old"])
+        with c3:
+            st.markdown(
+                f'<div class="kpi-card"><div class="lbl">New-SKU share of RGM</div>'
+                f'<div class="val">{share_new:,.1f}<span class="unit"> %</span></div>'
+                f'<span class="delta-nt">Rohan\'s rule: old = launched >6 months ago</span></div>',
+                unsafe_allow_html=True)
+        if not EXECGAP.empty:
+            arrived = len(EXECGAP)
+            selling = int(EXECGAP["selling_last90d"].sum())
+            with c4:
+                st.markdown(
+                    f'<div class="kpi-card"><div class="lbl">Execution gap</div>'
+                    f'<div class="val">{selling}<span class="unit"> / {arrived}</span></div>'
+                    f'<span class="delta-nt">WH SKUs selling in last 90 days</span></div>',
+                    unsafe_allow_html=True)
+
+        st.markdown("&nbsp;")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Monthly GA RGM — old vs new SKUs** (₹ lakh)")
+            fig = base_fig()
+            fig.add_trace(go.Bar(x=sk["month"], y=sk["rgm_old"] / 1e5, name="Old (>6 mo)",
+                                 marker=dict(color=C["ga"]),
+                                 hovertemplate="₹%{y:.1f} L<extra>Old</extra>"))
+            fig.add_trace(go.Bar(x=sk["month"], y=sk["rgm_new"] / 1e5, name="New (≤6 mo)",
+                                 marker=dict(color="#9ccd9c"),
+                                 hovertemplate="₹%{y:.1f} L<extra>New</extra>"))
+            fig.update_layout(barmode="stack", bargap=0.25)
+            st.plotly_chart(fig, width="stretch")
+        with right:
+            st.markdown("**New-SKU share of GA RGM** (%)")
+            sk["share_new"] = 100 * sk["rgm_new"] / (sk["rgm_new"] + sk["rgm_old"])
+            fig = base_fig()
+            line(fig, sk, "share_new", "New-SKU share", C["s4"], pct=True)
+            st.plotly_chart(fig, width="stretch")
+        with st.expander("ⓘ definitions"):
+            definition("old_new_split"); definition("execution_gap")
+
+        if not EXECGAP.empty:
+            lag = EXECGAP[~EXECGAP["selling_last90d"]].copy()
+            lag["drug_name"] = lag["drug_name"].replace({"None": "", "nan": ""})
+            st.markdown(f"**⚠ Arrived at warehouse but not selling (last 90 days) — "
+                        f"{len(lag)} SKUs**")
+            st.dataframe(
+                lag[["drug_id", "drug_name", "received_at_wh", "ever_sold"]]
+                .rename(columns={"drug_id": "Drug ID", "drug_name": "Product",
+                                 "received_at_wh": "Received at WH",
+                                 "ever_sold": "Ever sold?"}),
+                width="stretch", hide_index=True)
+
+# ============================================================= definitions ==
+with TABS[8]:
     st.markdown("#### Every number on this dashboard, explained")
     st.info(VALIDATION_NOTES, icon="✅")
 
@@ -582,6 +778,9 @@ with TABS[6]:
         ("Cohorts", ["cohort_retention"]),
         ("Stores", ["store_share_gen", "store_share_total"]),
         ("Margins", ["ga_rgm", "ga_margin_pct", "ga_rgm_share"]),
+        ("V2 — Growth & SKU Engine", ["ga_gain_rgm", "ga_gain_rev",
+                                      "march_base_gain", "old_new_split",
+                                      "execution_gap"]),
     ]
     for title, keys in groups:
         st.markdown(f"###### {title}")

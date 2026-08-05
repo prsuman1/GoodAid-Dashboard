@@ -276,6 +276,187 @@ def build_mtd_compare(conn) -> pd.DataFrame:
     return pd.DataFrame([rows])
 
 
+# =========================================================================== #
+# V2 — Growth Engine (Req 1), March base (Req 2), SKU age split (Req 3)
+# Gain convention = ga_uplift_monthly_workbook.py (per-month per-unit), the one
+# whose outputs match Rohan's "Actucal Glidepath Gain" sheet to the rupee.
+# =========================================================================== #
+BASELINE_MONTH = pd.Timestamp("2026-01-01")   # Jan-26 anchors T_Jan + SQL window
+MARCH_BASE = pd.Timestamp("2026-03-01")       # Req 2 frozen base (rolls each April)
+MED_TYPES = {"generic", "ethical"}            # pair 'type' → med vs non-med split
+
+SQL_PAIR_SALES = """
+select s."drug-id" as did,
+       date_trunc('month', s."created-date")::date as mo,
+       sum(s."net-quantity")                    as qty,
+       sum(s."revenue-value")                   as rev,
+       sum(s."net-quantity" * s."purchase-rate") as cogs
+from "prod2-generico".sales s
+where s."drug-id" in ({ids})
+  and s."created-date" >= '{start}'
+group by 1, 2
+"""
+# NOTE: deliberately NO bill-flag filter — the original workbook convention nets
+# returns by summing negative return rows, and its outputs are what Rohan's
+# sheet carries. Keep identical for parity.
+
+SQL_GA_DRUG_MONTHLY = f"""
+select s."drug-id" as did,
+       min(s."drug-name") as drug_name,
+       date_trunc('month', s."created-date")::date as mo,
+       sum({REV_NET})            as rev,
+       sum({REV_NET} - {COGS_NET}) as rgm
+from "prod2-generico".sales s
+left join "prod2-generico"."inventory-1" i on s."inventory-id" = i.id
+left join "prod2-generico"."invoice-items-1" ii on i."invoice-item-id" = ii.id
+where s."bill-flag" = 'gross' and s."company-id" in {GA_COMPANIES}
+group by 1, 3
+"""
+
+SQL_GA_FIRST_SALE = f"""
+select s."drug-id" as did, min(s."created-date") as first_sale
+from "prod2-generico".sales s
+where s."bill-flag" = 'gross' and s."company-id" in {GA_COMPANIES}
+group by 1
+"""
+
+
+def build_gain_engine(conn) -> pd.DataFrame:
+    """Req 1: per-pair monthly 'Additional Zeno RGM' (workbook convention)."""
+    pairs = pd.read_csv(HERE / "seeds" / "GA_NGA_Group_Mapping.csv")
+    pairs = pairs.dropna(subset=["ga_drug_id", "nga_drug_id"]).copy()
+    pairs["ga_drug_id"] = pairs["ga_drug_id"].astype(int)
+    pairs["nga_drug_id"] = pairs["nga_drug_id"].astype(int)
+    ids = sorted(set(pairs["ga_drug_id"]) | set(pairs["nga_drug_id"]))
+    sql = SQL_PAIR_SALES.format(ids=",".join(map(str, ids)),
+                                start=BASELINE_MONTH.date())
+    sal = pd.read_sql(sql, conn)
+    sal["mo"] = pd.to_datetime(sal["mo"])
+    months = pd.date_range(BASELINE_MONTH, sal["mo"].max(), freq="MS")
+
+    def leg(df, id_col, prefix):
+        m = (pairs[[id_col]].drop_duplicates().assign(key=1)
+             .merge(pd.DataFrame({"mo": months, "key": 1}), on="key")
+             .drop(columns="key")
+             .merge(sal, left_on=[id_col, "mo"], right_on=["did", "mo"], how="left")
+             .drop(columns=["did"]).fillna({"qty": 0, "rev": 0, "cogs": 0}))
+        return m.rename(columns={"qty": f"{prefix}_qty", "rev": f"{prefix}_rev",
+                                 "cogs": f"{prefix}_cogs"})
+
+    ga = leg(pairs, "ga_drug_id", "ga")
+    nga = leg(pairs, "nga_drug_id", "nga")
+    df = pairs.merge(ga, on="ga_drug_id").merge(
+        nga, on=["nga_drug_id", "mo"], suffixes=("", "_n"))
+    df = df.sort_values(["ga_drug_id", "mo"]).reset_index(drop=True)
+
+    # per-unit with most-recent-prior-month fallback (workbook semantics)
+    for p in ("ga", "nga"):
+        qty, rev, cogs = df[f"{p}_qty"], df[f"{p}_rev"], df[f"{p}_cogs"]
+        pu_rgm = ((rev - cogs) / qty).where(qty > 0)
+        pu_sp = (rev / qty).where(qty > 0)
+        grp = df["ga_drug_id"] if p == "ga" else df["nga_drug_id"]
+        df[f"{p}_rgm_pu"] = pu_rgm.groupby(grp).ffill()
+        df[f"{p}_sp_pu"] = pu_sp.groupby(grp).ffill()
+        df[f"{p}_pu_src"] = "none"
+        df.loc[df[f"{p}_rgm_pu"].notna(), f"{p}_pu_src"] = "fallback"
+        df.loc[qty > 0, f"{p}_pu_src"] = "this_month"
+        df[[f"{p}_rgm_pu", f"{p}_sp_pu"]] = df[[f"{p}_rgm_pu", f"{p}_sp_pu"]].fillna(0)
+
+    # T_Jan anchor; drop pairs with no Jan volume (workbook rule, flagged)
+    jan = df[df["mo"] == BASELINE_MONTH]
+    t_jan = (jan["ga_qty"] + jan["nga_qty"]).groupby(jan["ga_drug_id"]).sum()
+    df["t_jan"] = df["ga_drug_id"].map(t_jan).fillna(0)
+    df["pair_excluded_no_jan"] = df["t_jan"] <= 0
+
+    total = df["ga_qty"] + df["nga_qty"]
+    df["has_sales"] = total > 0
+    scale = (df["t_jan"] / total).where(total > 0, 0)
+    rgm_diff = df["ga_rgm_pu"] - df["nga_rgm_pu"]
+    sp_diff = df["ga_sp_pu"] - df["nga_sp_pu"]
+    live = (~df["pair_excluded_no_jan"]) & df["has_sales"]
+    df["gain_rgm_norm"] = (df["ga_qty"] * scale * rgm_diff).where(live, 0)
+    df["gain_rgm_actual"] = (
+        (df["ga_rev"] - df["ga_cogs"]) + (df["nga_rev"] - df["nga_cogs"])
+        - total * df["nga_rgm_pu"]).where(live, 0)
+    df["gain_rev_norm"] = (df["ga_qty"] * scale * sp_diff).where(live, 0)
+    df["gain_rev_actual"] = (
+        df["ga_rev"] + df["nga_rev"] - total * df["nga_sp_pu"]).where(live, 0)
+    df["is_med"] = df["type"].str.lower().isin(MED_TYPES)
+    df["dead_nga"] = live & (df["nga_rgm_pu"] == 0)
+    keep = ["ga_drug_id", "ga_name", "nga_drug_id", "nga_name", "type", "is_med",
+            "group_match", "mo", "ga_qty", "nga_qty", "ga_rev", "nga_rev",
+            "ga_rgm_pu", "nga_rgm_pu", "ga_pu_src", "nga_pu_src", "t_jan",
+            "has_sales", "pair_excluded_no_jan", "dead_nga",
+            "gain_rgm_norm", "gain_rgm_actual", "gain_rev_norm", "gain_rev_actual"]
+    return df[keep].rename(columns={"mo": "month"})
+
+
+def build_sku_age(conn) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Req 3: monthly GA RGM/revenue split old (>6 mo since first sale) vs new."""
+    dm = pd.read_sql(SQL_GA_DRUG_MONTHLY, conn)
+    fs = pd.read_sql(SQL_GA_FIRST_SALE, conn)
+    dm["mo"] = pd.to_datetime(dm["mo"])
+    fs["first_sale"] = pd.to_datetime(fs["first_sale"])
+    dm = dm.merge(fs, on="did")
+    age_mo = ((dm["mo"].dt.year - dm["first_sale"].dt.year) * 12
+              + (dm["mo"].dt.month - dm["first_sale"].dt.month))
+    dm["bucket"] = (age_mo > 6).map({True: "old", False: "new"})
+    split = (dm.groupby(["mo", "bucket"])[["rev", "rgm"]].sum()
+             .unstack(fill_value=0))
+    split.columns = [f"{a}_{b}" for a, b in split.columns]
+    split = split.reset_index().rename(columns={"mo": "month"})
+    return split, dm
+
+
+def build_execution_gap(drug_monthly: pd.DataFrame) -> pd.DataFrame:
+    """Arrived-at-WH (connectivity sheet cache) vs actually selling (Redshift)."""
+    try:
+        base = pd.read_excel(HERE / "data" / "cache" / "connectivity_sheet.xlsx",
+                             sheet_name="Base Sheet", header=3)
+    except Exception:
+        return pd.DataFrame()
+    base = base.rename(columns=lambda c: str(c).strip())
+    base = base.dropna(subset=["Drug id"])
+    base["Drug id"] = pd.to_numeric(base["Drug id"], errors="coerce")
+    base = base.dropna(subset=["Drug id"])
+    base["Drug id"] = base["Drug id"].astype(int)
+    sold = set(drug_monthly["did"].unique())
+    last90 = drug_monthly[drug_monthly["mo"]
+                          >= drug_monthly["mo"].max() - pd.offsets.MonthBegin(3)]
+    active = set(last90.loc[last90["rev"] > 0, "did"])
+    out = base[["Drug id", "Drug_name_wildcard", "Recieved Date at WH"]].copy()
+    out.columns = ["drug_id", "drug_name", "received_at_wh"]
+    # sheet dates are a mix of datetimes and dd/mm/yy strings — store as string
+    out["received_at_wh"] = out["received_at_wh"].apply(
+        lambda v: v.strftime("%d/%m/%Y") if hasattr(v, "strftime")
+        else ("" if pd.isna(v) else str(v)))
+    out["drug_name"] = out["drug_name"].astype(str)
+    out["ever_sold"] = out["drug_id"].isin(sold)
+    out["selling_last90d"] = out["drug_id"].isin(active)
+    return out
+
+
+def build_march_base(ov: pd.DataFrame) -> pd.DataFrame:
+    """Req 2: every month vs frozen March-26 base (RGM & revenue, meds/non-meds)."""
+    ov = ov.copy()
+    ov["month"] = pd.to_datetime(ov["month"])
+    base = ov[ov["month"] == MARCH_BASE]
+    if base.empty:
+        return pd.DataFrame()
+    b = base.iloc[0]
+    out = ov[ov["month"] >= MARCH_BASE].copy()
+    for col, name in [("tot_rgm", "zeno_rgm"), ("ga_rgm", "ga_rgm"),
+                      ("tot_rev", "zeno_rev"), ("ga_rev", "ga_rev"),
+                      ("tot_rev_med", "zeno_rev_med"),
+                      ("tot_rev_nonmed", "zeno_rev_nonmed"),
+                      ("ga_rev_med", "ga_rev_med"),
+                      ("ga_rev_nonmed", "ga_rev_nonmed")]:
+        out[f"{name}_gain_vs_base"] = out[col] - b[col]
+    out["base_month"] = MARCH_BASE
+    return out[["month", "base_month"] +
+               [c for c in out.columns if c.endswith("_gain_vs_base")]]
+
+
 def build_composition(df: pd.DataFrame) -> pd.DataFrame:
     df = df.fillna(0)
     covered = df[df["rev_ga"] > 0]
@@ -366,6 +547,20 @@ def main():
     st["share_total_pct"] = 100 * st["ga_qty"] / tot.where(tot > 0)
     st.to_parquet(DATA / "store_share_monthly.parquet", index=False)
 
+    # ---------------- V2: gain engine / SKU age / March base ---------------- #
+    print("[gain_engine] running…", flush=True)
+    gains = build_gain_engine(conn)
+    gains.to_parquet(DATA / "ga_actuals_monthly.parquet", index=False)
+    print(f"[gain_engine] {len(gains):,} pair-months, "
+          f"{gains['ga_drug_id'].nunique()} pairs")
+
+    print("[sku_age] running…", flush=True)
+    split, drug_monthly = build_sku_age(conn)
+    split.to_parquet(DATA / "sku_age_monthly.parquet", index=False)
+    gap = build_execution_gap(drug_monthly)
+    gap.to_parquet(DATA / "execution_gap.parquet", index=False)
+    print(f"[sku_age] {len(split)} months; execution gap rows: {len(gap)}")
+
     print("[mtd_compare] running…", flush=True)
     mtd = build_mtd_compare(conn)
     mtd.to_parquet(DATA / "mtd_compare.parquet", index=False)
@@ -373,6 +568,23 @@ def main():
           f"{mtd['prior_start'][0]}→{mtd['prior_end'][0]}")
 
     conn.close()
+
+    mb = build_march_base(ov)
+    mb.to_parquet(DATA / "march_base.parquet", index=False)
+    print(f"[march_base] {len(mb)} months vs {MARCH_BASE.date()} base")
+
+    # -------- V2 validation: gains vs Rohan's sheet (Actucal Glidepath) ----- #
+    g = gains.copy()
+    g["month"] = pd.to_datetime(g["month"])
+    gm_ = g.groupby("month")["gain_rgm_norm"].sum()
+    sheet_ref = {"2026-02-01": 20380.02, "2026-03-01": 52069.68,
+                 "2026-04-01": 89439.22}
+    print("\n============ V2 gain validation vs Rohan's sheet ============")
+    for m, want in sheet_ref.items():
+        got = float(gm_.get(pd.Timestamp(m), float("nan")))
+        diff = 100 * (got - want) / want
+        flag = "✓" if abs(diff) <= 3 else ("~" if abs(diff) <= 10 else "✗")
+        print(f"{flag} gain_rgm_norm {m[:7]}  computed {got:12,.0f}  sheet {want:12,.0f}  ({diff:+.1f}%)")
 
     # ---------------- Dec-25 validation vs deck ---------------- #
     ov["month"] = pd.to_datetime(ov["month"])

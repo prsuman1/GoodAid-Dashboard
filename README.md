@@ -54,3 +54,15 @@ new-SKU RGM, not total GA RGM — mapping to confirm with Rohan.
 Same pattern as the GGS dashboard: push to GitHub (data committed, `.env`
 NOT), deploy on Streamlit Cloud with `DASH_USER_n` as secrets. Do **not**
 put credentials in this README.
+
+## V2 (Aug 2026) — Growth Engine & SKU Engine
+
+- **🚀 Growth Engine** — "Additional Zeno RGM due to GA growth" (Req 1; reproduces
+  Rohan's tracker sheet exactly: Feb 20,380 / Mar 52,070 / Apr 89,439, 0.0% diff)
+  plus the March-26 fixed-base view (Req 2). Pair-level drill + WhatsApp summary.
+- **🧬 SKU Engine** — RGM split old (>6 mo since first sale) vs new SKUs (Req 3),
+  new-SKU share trend, and the warehouse-arrived-but-not-selling execution gap
+  (connectivity sheet cached in data/cache/).
+- Skipped for now (by request): Glidepath & Pipeline tab (Req 4 projection).
+- New snapshot outputs: ga_actuals_monthly, sku_age_monthly, execution_gap,
+  march_base parquets. Pair mapping seed: seeds/GA_NGA_Group_Mapping.csv.
