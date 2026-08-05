@@ -436,6 +436,42 @@ def build_execution_gap(drug_monthly: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+RAMP_CUMULATIVE = {1: 0.05, 2: 0.15, 3: 0.30, 4: 0.50, 5: 0.75, 6: 1.00}
+PLAN_END = pd.Timestamp("2027-03-01")
+
+
+def build_projection() -> pd.DataFrame:
+    """Planned Additional RGM, Feb-26→Mar-27 — ramp × Factor × Jan qty model
+    from the cached 'Final Sales Data Non-Med NEW – RGM' sheet (Jan-26 base,
+    same convention as the Normalized actuals)."""
+    xl = pd.read_excel(HERE / "data" / "cache" / "rgm_sheet.xlsx",
+                       sheet_name="New SKU Pipeline", header=4)
+    xl.columns = [str(c).strip() for c in xl.columns]
+    xl = xl.rename(columns={xl.columns[0]: "sr"})
+    xl = xl[pd.to_numeric(xl["sr"], errors="coerce").notna()]
+    cols = {"Arrival Month": "arrival", "Total Jan Qty": "jan_qty",
+            "RGM - GAID": "rgm_ga", "RGM - NON GAID": "rgm_nga",
+            "Factor for Volume": "factor"}
+    xl = xl[list(cols)].rename(columns=cols)
+    for c in ("jan_qty", "rgm_ga", "rgm_nga", "factor"):
+        xl[c] = pd.to_numeric(xl[c], errors="coerce")
+    xl["arrival"] = pd.to_datetime(xl["arrival"], errors="coerce")
+    xl = xl.dropna(subset=["arrival", "jan_qty", "rgm_ga", "rgm_nga"])
+    xl["factor"] = xl["factor"].fillna(0.75)
+    months = pd.date_range("2026-02-01", PLAN_END, freq="MS")
+    rows = []
+    for m in months:
+        total = 0.0
+        for _, r in xl.iterrows():
+            ms = (m.year - r["arrival"].year) * 12 + (m.month - r["arrival"].month) + 1
+            if ms < 1:
+                continue
+            ga_qty = RAMP_CUMULATIVE.get(min(ms, 6), 1.0) * r["factor"] * r["jan_qty"]
+            total += ga_qty * (r["rgm_ga"] - r["rgm_nga"])
+        rows.append({"month": m, "plan_rgm": total})
+    return pd.DataFrame(rows)
+
+
 def build_march_base(ov: pd.DataFrame) -> pd.DataFrame:
     """Req 2: every month vs frozen March-26 base (RGM & revenue, meds/non-meds)."""
     ov = ov.copy()
@@ -572,6 +608,10 @@ def main():
     mb = build_march_base(ov)
     mb.to_parquet(DATA / "march_base.parquet", index=False)
     print(f"[march_base] {len(mb)} months vs {MARCH_BASE.date()} base")
+
+    plan = build_projection()
+    plan.to_parquet(DATA / "ga_plan_monthly.parquet", index=False)
+    print(f"[plan] {len(plan)} months, steady-state ₹{plan['plan_rgm'].iloc[-1]/1e5:.1f}L/mo")
 
     # -------- V2 validation: gains vs Rohan's sheet (Actucal Glidepath) ----- #
     g = gains.copy()

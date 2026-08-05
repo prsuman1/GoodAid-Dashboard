@@ -122,7 +122,7 @@ def load():
          ["monthly_overview", "composition_monthly", "consumers_monthly",
           "cohort_retention", "cohort_base", "store_share_monthly", "validation"]}
     for name in ("ga_actuals_monthly", "sku_age_monthly", "execution_gap",
-                 "march_base"):                       # V2 tables (optional)
+                 "march_base", "ga_plan_monthly"):    # V2 tables (optional)
         p = DATA / f"{name}.parquet"
         d[name] = pd.read_parquet(p) if p.exists() else pd.DataFrame()
     for key in ("monthly_overview", "composition_monthly", "consumers_monthly",
@@ -285,6 +285,9 @@ def fair_prev(key, default):
 
 GAINS, SKUAGE = D["ga_actuals_monthly"], D["sku_age_monthly"]
 EXECGAP, MARCHB = D["execution_gap"], D["march_base"]
+PLAN = D["ga_plan_monthly"]
+if len(PLAN):
+    PLAN["month"] = pd.to_datetime(PLAN["month"])
 
 TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumers",
                 "📈 Cohorts", "🏬 Stores", "💰 Margins & Milestones",
@@ -639,7 +642,20 @@ def render_growth(ycol, rcol, conv_lbl, key_sfx):
             fig.add_hline(y=40, line=dict(color=C["s3"], width=2, dash="dot"),
                           annotation_text="dream ₹40L", annotation_position="top left",
                           annotation_font_color=C["s3"])
+            if key_sfx == "norm" and len(PLAN):
+                fig.add_trace(go.Scatter(
+                    x=PLAN["month"], y=PLAN["plan_rgm"] / 1e5,
+                    name="Plan (Jan-26 base model, to Mar-27)", mode="lines",
+                    line=dict(color=C["s4"], width=2, dash="dash"),
+                    hovertemplate="₹%{y:.2f} L<extra>Plan</extra>"))
             st.plotly_chart(fig, width="stretch", key=f"gain_chart_{key_sfx}")
+            if key_sfx == "norm" and len(PLAN):
+                st.caption("Dashed line = the planned glidepath from the launch-"
+                           "pipeline model (ramp 5/15/30/50/75/100% × capture "
+                           "factor × Jan-26 volume), extended to Mar-2027 — the "
+                           "same Jan-26 base as these normalized actuals. It "
+                           "reaches ~₹19.6L/month steady state when every "
+                           "pipeline SKU is live and ramped.")
             with st.expander("ⓘ definitions"):
                 definition("ga_gain_rgm"); definition("ga_gain_rev")
         with right:
