@@ -436,6 +436,41 @@ def build_execution_gap(drug_monthly: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+# --------------------------------------------------------------------------- #
+# Revenue Sheet (from the Suman/Nishi 2026-08-11 handoff): Suman's SQL verbatim.
+# Jan-2026 base sets: A = group-ids sold in Jan-26, B = drug-ids sold in Jan-26
+# that have no group, C-A-B = everything that appeared after Jan. Company
+# stores, revenue GST-excluded, monthly since Jan-26. Uses created-at (not
+# created-date) exactly as the source query does.
+# --------------------------------------------------------------------------- #
+SQL_REVENUE_SHEET = """
+with a as (
+    select distinct
+        case when s."group" is null then 'nan' else s."group" end as "group"
+    from "prod2-generico".sales s
+    where date(s."created-at") between '2026-01-01' and '2026-01-31'
+      and "franchisee-id" = 1),
+b as (
+    select distinct "drug-id" from "prod2-generico".sales s
+    where date(s."created-at") between '2026-01-01' and '2026-01-31'
+      and "franchisee-id" = 1 and "group" is null)
+select date(date_trunc('month', "created-at")) as month,
+    case when b."drug-id" is not null then 'B'
+         when a."group" is not null then 'A'
+         else 'C-A-B' end as fin_set,
+    case when s."assortment-classification-id" in (1,2,3,4)
+         then 'med' else 'non-med' end as med_flag,
+    case when "company-id" in (6984, 20572) then 1 else 0 end as goodaid,
+    sum("revenue-value"/COALESCE((1+((s."cgst-rate" + s."sgst-rate"
+        + s."igst-rate")/100)),1)) as rev_wo_tax
+from "prod2-generico".sales s
+left join a on a."group" = s."group"
+left join b on b."drug-id" = s."drug-id"
+where "franchisee-id" = 1 and date(s."created-at") >= '2026-01-01'
+group by 1,2,3,4 order by 1
+"""
+
+
 RAMP_CUMULATIVE = {1: 0.05, 2: 0.15, 3: 0.30, 4: 0.50, 5: 0.75, 6: 1.00}
 PLAN_END = pd.Timestamp("2027-03-01")
 
@@ -596,6 +631,9 @@ def main():
     gap = build_execution_gap(drug_monthly)
     gap.to_parquet(DATA / "execution_gap.parquet", index=False)
     print(f"[sku_age] {len(split)} months; execution gap rows: {len(gap)}")
+
+    rev = run(conn, "revenue_sheet", SQL_REVENUE_SHEET)
+    rev.to_parquet(DATA / "revenue_sheet.parquet", index=False)
 
     print("[mtd_compare] running…", flush=True)
     mtd = build_mtd_compare(conn)

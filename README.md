@@ -66,3 +66,15 @@ put credentials in this README.
 - Skipped for now (by request): Glidepath & Pipeline tab (Req 4 projection).
 - New snapshot outputs: ga_actuals_monthly, sku_age_monthly, execution_gap,
   march_base parquets. Pair mapping seed: seeds/GA_NGA_Group_Mapping.csv.
+
+## Revenue Sheet tab + daily auto-refresh (Aug 2026)
+
+- **📑 Revenue Sheet** — live recreation of the Google-Sheet "Revenue Sheet"
+  (Jan-2026 frozen base sets A/B/C and GoodAid slices X/Y/Z, Overall/Med/
+  Non-Med, months as columns). Suman's SQL runs verbatim in snapshot.py;
+  validated cell-by-cell vs the sheet (30/30 within 0.5%).
+- **Daily auto-refresh**: launchd job `com.goodaid.dashboard.refresh`
+  (~/Library/LaunchAgents/) runs `daily_refresh.sh` at **04:45 every day**:
+  snapshot.py → commit data/ → push → Streamlit Cloud redeploys.
+  Requires the laptop to be awake and VPN connected at that hour; on failure
+  it logs to refresh.log and the dashboard keeps yesterday's data.

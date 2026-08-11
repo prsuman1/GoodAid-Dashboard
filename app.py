@@ -122,7 +122,8 @@ def load():
          ["monthly_overview", "composition_monthly", "consumers_monthly",
           "cohort_retention", "cohort_base", "store_share_monthly", "validation"]}
     for name in ("ga_actuals_monthly", "sku_age_monthly", "execution_gap",
-                 "march_base", "ga_plan_monthly"):    # V2 tables (optional)
+                 "march_base", "ga_plan_monthly",
+                 "revenue_sheet"):                    # V2 tables (optional)
         p = DATA / f"{name}.parquet"
         d[name] = pd.read_parquet(p) if p.exists() else pd.DataFrame()
     for key in ("monthly_overview", "composition_monthly", "consumers_monthly",
@@ -288,11 +289,14 @@ EXECGAP, MARCHB = D["execution_gap"], D["march_base"]
 PLAN = D["ga_plan_monthly"]
 if len(PLAN):
     PLAN["month"] = pd.to_datetime(PLAN["month"])
+REVSHEET = D["revenue_sheet"]
+if len(REVSHEET):
+    REVSHEET["month"] = pd.to_datetime(REVSHEET["month"])
 
 TABS = st.tabs(["📊 Overview", "🧪 Composition & Assortment", "👥 Consumers",
                 "📈 Cohorts", "🏬 Stores", "💰 Margins & Milestones",
                 "🚀 Growth Engine — Actuals", "📐 Growth Engine — Normalized",
-                "🧬 SKU Engine", "📖 Definitions"])
+                "🧬 SKU Engine", "📑 Revenue Sheet", "📖 Definitions"])
 
 # ================================================================ overview ==
 with TABS[0]:
@@ -792,8 +796,79 @@ with TABS[8]:
                                  "ever_sold": "Ever sold?"}),
                 width="stretch", hide_index=True)
 
-# ============================================================= definitions ==
+# ============================================================ revenue sheet ==
 with TABS[9]:
+    st.markdown("#### Revenue on the Jan-2026 base — live recreation of the "
+                "'Revenue Sheet'")
+    st.caption("Previously: SQL run by hand in DBeaver → pasted into Google "
+               "Sheets → pivoted. Now: refreshed automatically with every "
+               "snapshot. Sets are FROZEN on Jan-2026: A = compositions "
+               "(group-ids) that sold in Jan-26 · B = drug-ids that sold in "
+               "Jan-26 but have no composition group · C = everything "
+               "(including products added after Jan). X/Y/Z = the GoodAid "
+               "slice of A/B/C. Company stores only; revenue GST-excluded.")
+    if REVSHEET.empty:
+        st.info("Run snapshot.py to populate the Revenue Sheet data.")
+    else:
+        rv = REVSHEET.copy()
+        months_r = sorted(rv["month"].unique())
+        mtd_last = (pd.Timestamp(months_r[-1]).to_period("M")
+                    == pd.Timestamp.today().to_period("M"))
+
+        def agg(df, fin=None, ga=None):
+            d = df
+            if fin is not None:
+                d = d[d["fin_set"].isin(fin)]
+            if ga is not None:
+                d = d[d["goodaid"] == ga]
+            return d.groupby("month")["rev_wo_tax"].sum().reindex(months_r).fillna(0)
+
+        def block(df, full: bool):
+            rows = [
+                ("Zeno revenue thru group ids of Jan-2026 (A)", agg(df, ["A"])),
+                ("Zeno revenue thru no-group drug ids of Jan-2026 (B)", agg(df, ["B"])),
+                ("Total revenue thru Jan-2026 set (A+B)", agg(df, ["A", "B"])),
+                ("Zeno revenue (C)", agg(df)),
+                ("GA revenue thru group ids of Jan-2026 (X)", agg(df, ["A"], 1)),
+                ("GA revenue thru no-group drug ids of Jan-2026 (Y)", agg(df, ["B"], 1)),
+                ("GA revenue thru Jan-2026 set (X+Y)", agg(df, ["A", "B"], 1)),
+                ("GA revenue (Z)", agg(df, None, 1)),
+            ]
+            if not full:   # med / non-med blocks mirror the sheet's shorter form
+                rows = [rows[0], rows[3], rows[4], rows[7]]
+            out = pd.DataFrame({lbl: s for lbl, s in rows}).T
+            pcts = ([("% share in Jan-2026 set (X+Y)/(A+B)",
+                      100 * out.iloc[6] / out.iloc[2]),
+                     ("% share Z/C", 100 * out.iloc[7] / out.iloc[3])]
+                    if full else
+                    [("% share X/A", 100 * out.iloc[2] / out.iloc[0]),
+                     ("% share Z/C", 100 * out.iloc[3] / out.iloc[1])])
+            for lbl, s in pcts:
+                out.loc[lbl] = s
+            disp = pd.DataFrame(
+                {idx: (out.loc[idx].map(lambda v: f"{v:.1f}%") if idx.startswith("%")
+                       else out.loc[idx].map(lambda v: f"{v/1e7:,.2f}"))
+                 for idx in out.index}).T
+            disp.columns = [month_label(m) + (" (MTD)" if (mtd_last and m == months_r[-1]) else "")
+                            for m in months_r]
+            return disp
+
+        for title, sub, full in (
+                ("Overall (before tax) — ₹ Cr", rv, True),
+                ("Med (before tax) — ₹ Cr", rv[rv["med_flag"] == "med"], False),
+                ("Non-Med (before tax) — ₹ Cr", rv[rv["med_flag"] == "non-med"], False)):
+            st.markdown(f"**{title}**")
+            st.dataframe(block(sub, full), width="stretch",
+                         key=f"revsheet_{title[:7]}")
+
+        st.download_button("⬇ Download raw data (CSV)",
+                           rv.to_csv(index=False).encode(),
+                           "revenue_sheet_raw.csv", "text/csv")
+        with st.expander("ⓘ definition & method"):
+            definition("revenue_sheet_logic")
+
+# ============================================================= definitions ==
+with TABS[10]:
     st.markdown("#### Every number on this dashboard, explained")
     st.info(VALIDATION_NOTES, icon="✅")
 
@@ -820,6 +895,7 @@ with TABS[9]:
         ("V2 — Growth & SKU Engine", ["ga_gain_rgm", "ga_gain_rev",
                                       "march_base_gain", "old_new_split",
                                       "execution_gap"]),
+        ("Revenue Sheet", ["revenue_sheet_logic"]),
     ]
     for title, keys in groups:
         st.markdown(f"###### {title}")

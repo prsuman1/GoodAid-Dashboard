@@ -321,6 +321,25 @@ KPIS = {
         "status": "assumption",
         "note": "Connectivity sheet cached at snapshot time; refresh the cache to update arrivals.",
     },
+    "revenue_sheet_logic": {
+        "name": "Revenue Sheet (Jan-2026 base sets)",
+        "plain": "Tracks revenue against a FROZEN January-2026 product universe, "
+                 "so growth from newly added products is visible separately. "
+                 "Set A = compositions (group-ids) that sold in Jan-26. "
+                 "Set B = drug-ids that sold in Jan-26 but have no composition "
+                 "group. C = all revenue, including products added after Jan. "
+                 "X, Y, Z = the GoodAid slice of A, B, C. The share rows show "
+                 "GoodAid's capture inside the frozen set — (X+Y)/(A+B) — vs "
+                 "its capture of everything — Z/C.",
+        "formula": "Suman's SQL verbatim: sets frozen on Jan-2026 sales (company stores); "
+                   "revenue = revenue-value ÷ (1+GST%); monthly since Jan-26; "
+                   "med = assortment-classification-id ∈ (1,2,3,4)",
+        "source": "prod2-generico.sales (uses created-at, franchisee-id = 1)",
+        "status": "verified",
+        "note": "Validated cell-by-cell vs the Google Sheet (Sheet8): 30/30 within "
+                "0.5%. Replaces the manual DBeaver→Sheets flow; refreshes with "
+                "every snapshot (daily early-morning auto-run).",
+    },
 }
 
 # Milestones panel — promises from deck slide 20 ("Milestones 2024"), static.
