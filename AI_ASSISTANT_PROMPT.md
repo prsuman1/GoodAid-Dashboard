@@ -70,8 +70,12 @@ Rohan's formal sign-off.
   ("For All Stores Combined"). Exception: the Stores tab uses
   `franchisee-id = 1` (company/COCO stores) since the deck's store
   classification is COCO-only.
-- **Months**: calendar months on `created-date`. **FY quarters**: Q1=Apr–Jun,
-  Q2=Jul–Sep, Q3=Oct–Dec, Q4=Jan–Mar.
+- **Months**: calendar months on `created-date`. **Cohort quarters are
+  CALENDAR quarters** (2022Q1 = Jan–Mar). The March-base view (B8) uses a
+  fiscal anchor (base resets every April).
+- **Data cutoff**: every number runs to YESTERDAY (T-1); refresh at 07:00
+  daily. MTD comparisons use matching day-windows anchored on the cutoff
+  (e.g. on the 18th: 1–17 this month vs 1–17 last month).
 - **Meds/non-meds**: meds = `assortment-classification-id IN (1,2,3,4)`;
   generic = (3,4); ethical = (1,2); non-med = everything else (incl. NULL).
   This denominator is a house convention (assumption — deck never stated it;
@@ -125,7 +129,9 @@ how completely it owns the generic slice.
 - **Penetration %** ✓ — monthly consumers ÷ cumulative (13.45 vs deck 13.4).
 
 ## B4. Cohorts (assumption)
-- Cohort = FY quarter of a patient's FIRST GA purchase.
+- Cohort = CALENDAR-YEAR quarter of a patient's FIRST GA purchase
+  (2022Q1 = Jan–Mar — matches Rohan's PPT labels; deck base 1,23,715 for
+  2022Q1 reproduces within 0.01%).
 - Cell (cohort, M+N) = distinct cohort members with ANY GA purchase exactly N
   months after their first-purchase month ÷ cohort size × 100.
 - **Variants**: overall (any GA line) · chronic (only lines with

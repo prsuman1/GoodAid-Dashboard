@@ -432,6 +432,46 @@ with TABS[2]:
         with st.expander("ⓘ definitions"):
             definition("new_zeno_consumers"); definition("ga_capture_new")
 
+    if "zeno_consumers" in cons.columns and cons["zeno_consumers"].notna().any():
+        st.markdown("#### New vs New · Old vs Old — GoodAid inside the Zeno base")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**NEW consumers — Zeno overall vs first-time GoodAid**")
+            fig = base_fig()
+            fig.add_trace(go.Bar(x=cons["month"], y=cons["new_zeno_consumers"],
+                                 name="New at Zeno (overall)",
+                                 marker=dict(color=C["zeno"]),
+                                 hovertemplate="%{y:,.0f}<extra>New at Zeno</extra>"))
+            fig.add_trace(go.Bar(x=cons["month"], y=cons["ga_first_time"],
+                                 name="New to GoodAid (1st-time)",
+                                 marker=dict(color=C["ga"]),
+                                 hovertemplate="%{y:,.0f}<extra>New to GoodAid</extra>"))
+            fig.update_layout(barmode="group", bargap=0.25)
+            st.plotly_chart(fig, width="stretch", key="nvn_chart")
+            nn = 100 * cons["ga_first_time"] / cons["new_zeno_consumers"]
+            st.caption(f"New-vs-new ratio, latest month: "
+                       f"**{nn.iloc[-1]:.0f}%** — note: 1st-time GA includes "
+                       f"existing Zeno customers trying GoodAid for the first "
+                       f"time, so this can exceed 100%.")
+        with right:
+            st.markdown("**OLD consumers — Zeno overall vs repeat GoodAid**")
+            fig = base_fig()
+            fig.add_trace(go.Bar(x=cons["month"], y=cons["zeno_old"],
+                                 name="Old at Zeno (overall)",
+                                 marker=dict(color=C["zeno"]),
+                                 hovertemplate="%{y:,.0f}<extra>Old at Zeno</extra>"))
+            fig.add_trace(go.Bar(x=cons["month"], y=cons["ga_repeat"],
+                                 name="Repeat GoodAid",
+                                 marker=dict(color=C["ga"]),
+                                 hovertemplate="%{y:,.0f}<extra>Repeat GoodAid</extra>"))
+            fig.update_layout(barmode="group", bargap=0.25)
+            st.plotly_chart(fig, width="stretch", key="ovo_chart")
+            oo = 100 * cons["ga_repeat"] / cons["zeno_old"]
+            st.caption(f"Old-vs-old capture, latest month: **{oo.iloc[-1]:.0f}%** "
+                       f"of Zeno's returning customers bought GoodAid.")
+        with st.expander("ⓘ definitions"):
+            definition("new_vs_new"); definition("old_vs_old")
+
     st.markdown("**Ever-reached base and monthly penetration**")
     left, right = st.columns(2)
     with left:
@@ -474,7 +514,7 @@ with TABS[3]:
         height=max(420, 24 * len(piv) + 120), margin=dict(l=8, r=8, t=10, b=8),
         paper_bgcolor=C["surface"], plot_bgcolor=C["surface"],
         font=dict(family="system-ui, sans-serif", size=11, color=C["ink2"]),
-        yaxis=dict(autorange="reversed", title="Cohort (FY quarter · size)"),
+        yaxis=dict(autorange="reversed", title="Cohort (calendar quarter · size)"),
         xaxis=dict(title="Months after first GoodAid purchase", side="top"))
     st.plotly_chart(heat, width="stretch")
     st.caption("Each row is everyone whose FIRST GoodAid purchase fell in that quarter. "
@@ -560,6 +600,16 @@ with TABS[5]:
         st.plotly_chart(fig, width="stretch")
     with st.expander("ⓘ definitions"):
         definition("ga_rgm"); definition("ga_margin_pct"); definition("ga_rgm_share")
+
+    st.markdown("**GA RGM vs Zeno total RGM — month on month** (₹ Cr)")
+    fig = base_fig(320)
+    fig.add_trace(go.Bar(x=ov["month"], y=ov["ga_rgm"] / 1e7, name="GoodAid RGM",
+                         marker=dict(color=C["ga"]),
+                         hovertemplate="₹%{y:.2f} Cr<extra>GoodAid RGM</extra>"))
+    line(fig, ov.assign(zr=ov["tot_rgm"] / 1e7), "zr", "Zeno total RGM", C["zeno"])
+    st.plotly_chart(fig, width="stretch", key="rgm_vs_zeno_chart")
+    with st.expander("ⓘ definition"):
+        definition("rgm_vs_zeno")
 
     st.markdown("#### Promise vs actual (from Milestones, deck slide 20)")
     if not GAINS.empty:
@@ -888,7 +938,7 @@ with TABS[10]:
                                       "ga_share_generics", "ga_skus_sold"]),
         ("Consumers", ["ga_consumers", "ga_first_time", "ga_repeat",
                        "new_zeno_consumers", "ga_capture_new", "ga_cumulative",
-                       "ga_penetration"]),
+                       "ga_penetration", "new_vs_new", "old_vs_old"]),
         ("Cohorts", ["cohort_retention"]),
         ("Stores", ["store_share_gen", "store_share_total"]),
         ("Margins", ["ga_rgm", "ga_margin_pct", "ga_rgm_share"]),

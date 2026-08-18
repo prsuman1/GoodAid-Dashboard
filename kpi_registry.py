@@ -199,7 +199,7 @@ KPIS = {
                  "GoodAid again 1, 2, 3… months later. Reading down a column "
                  "compares cohort quality over time; reading across a row "
                  "shows how a cohort decays.",
-        "formula": "cohort = FY quarter of first GA purchase (Q1 = Apr–Jun) · cell = distinct cohort members with a GA purchase at month-offset N ÷ cohort size × 100",
+        "formula": "cohort = CALENDAR quarter of first GA purchase (2022Q1 = Jan–Mar, matching the PPT) · cell = distinct cohort members with a GA purchase at month-offset N ÷ cohort size × 100",
         "source": "prod2-generico.sales",
         "status": "assumption",
         "note": "Retention event = any GA purchase (assumed; deck doesn't define it). "
@@ -320,6 +320,41 @@ KPIS = {
         "source": "GAID New Drug Connectivity Sheet (cached copy) × sales",
         "status": "assumption",
         "note": "Connectivity sheet cached at snapshot time; refresh the cache to update arrivals.",
+    },
+    "rgm_vs_zeno": {
+        "name": "GA RGM vs Zeno Total RGM (₹, month on month)",
+        "plain": "Plain rupee comparison, month by month: the gross margin "
+                 "GoodAid earned (green bars) against the gross margin the "
+                 "whole of Zeno earned (blue line). No ratios — just how much "
+                 "margin money each brought in.",
+        "formula": "GA RGM = Σ (GST-excl revenue − GST-excl COGS) on GA lines · Zeno RGM = same over all lines",
+        "source": "prod2-generico.sales → inventory-1 → invoice-items-1",
+        "status": "verified",
+        "note": "Latest month is MTD until it completes.",
+    },
+    "new_vs_new": {
+        "name": "New vs New — GoodAid vs Zeno",
+        "plain": "Compares the month's brand-new customers: how many people "
+                 "were NEW to Zeno overall, vs how many bought GoodAid for the "
+                 "FIRST time. First-time GoodAid buyers include existing Zeno "
+                 "customers trying the brand, so GA's 'new' can exceed Zeno's "
+                 "'new' — that overshoot is GoodAid converting the existing "
+                 "base, which is a good sign.",
+        "formula": "New at Zeno = distinct consumers whose first-bill-date is in month · New to GA = first-ever GA purchase in month · ratio = GA-new ÷ Zeno-new",
+        "source": "prod2-generico.sales",
+        "status": "assumption",
+        "note": "Mirrors the deck's New Customer Acquisition block (1st Time GA vs Total New Consumers at Zeno).",
+    },
+    "old_vs_old": {
+        "name": "Old vs Old — GoodAid vs Zeno",
+        "plain": "Compares returning customers: of everyone who shopped at Zeno "
+                 "this month and was NOT new (their first bill was in an "
+                 "earlier month), how many are repeat GoodAid buyers. This is "
+                 "GoodAid's grip on the loyal base.",
+        "formula": "Old at Zeno = monthly distinct consumers − new-to-Zeno · Repeat GA = GA monthly consumers − 1st-time · capture = Repeat GA ÷ Old Zeno",
+        "source": "prod2-generico.sales",
+        "status": "assumption",
+        "note": "",
     },
     "revenue_sheet_logic": {
         "name": "Revenue Sheet (Jan-2026 base sets)",

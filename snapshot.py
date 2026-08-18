@@ -12,7 +12,7 @@ GoodAid = company-id IN (6984, 20572) · revenue is GST-excluded · gross bills.
 import json
 import os
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +23,11 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 DATA.mkdir(exist_ok=True)
 load_dotenv(HERE / ".env")
+
+# Data cutoff: everything runs up to YESTERDAY (T-1). A refresh on the 18th
+# holds data through the 17th, and MTD comparisons anchor on that cutoff
+# (1–17 this month vs 1–17 last month), never on a partial "today".
+AS_OF = (date.today() - timedelta(days=1)).isoformat()
 
 GA_COMPANIES = "(6984, 20572)"
 MED_CLASSES = "(1, 2, 3, 4)"
@@ -87,7 +92,7 @@ select date_trunc('month', s."created-date")::date as month,
 from "prod2-generico".sales s
 left join "prod2-generico"."inventory-1" i on s."inventory-id" = i.id
 left join "prod2-generico"."invoice-items-1" ii on i."invoice-item-id" = ii.id
-where s."bill-flag" = 'gross'
+where s."bill-flag" = 'gross' and s."created-date" <= '{AS_OF}'
 group by 1
 order by 1
 """
@@ -107,6 +112,7 @@ select date_trunc('month', s."created-date")::date as month,
              then {REV_NET} end)                                           as rev_eth
 from "prod2-generico".sales s
 where s."bill-flag" = 'gross' and s."composition-master-id" is not null
+  and s."created-date" <= '{AS_OF}'
 group by 1, 2
 """
 
@@ -119,6 +125,7 @@ with ga_pm as (
         date_trunc('month', s."created-date")::date as month
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and {IS_GA} and s."patient-id" is not null
+      and s."created-date" <= '{AS_OF}'
     group by 1, 2
 ),
 firsts as (select pid, min(month) as first_ga_month from ga_pm group by 1)
@@ -135,10 +142,20 @@ with ga_pm as (
         min(date_trunc('month', s."created-date")::date) as first_ga_month
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and {IS_GA} and s."patient-id" is not null
+      and s."created-date" <= '{AS_OF}'
     group by 1
 )
 select first_ga_month as month, count(*) as new_ga_consumers
 from ga_pm group by 1 order by 1
+"""
+
+SQL_ZENO_MONTHLY_CONSUMERS = f"""
+select date_trunc('month', s."created-date")::date as month,
+    count(distinct s."patient-id") as zeno_consumers
+from "prod2-generico".sales s
+where s."bill-flag" = 'gross' and s."patient-id" is not null
+  and s."created-date" <= '{AS_OF}'
+group by 1 order by 1
 """
 
 SQL_NEW_ZENO = f"""
@@ -147,6 +164,7 @@ with new_pat as (
         min(date_trunc('month', s."first-bill-date")::date) as first_month
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and s."patient-id" is not null
+      and s."created-date" <= '{AS_OF}'
       and s."first-bill-date" is not null
     group by 1
 ),
@@ -155,6 +173,7 @@ ga_pm as (
         date_trunc('month', s."created-date")::date as month
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and {IS_GA} and s."patient-id" is not null
+      and s."created-date" <= '{AS_OF}'
     group by 1, 2
 )
 select n.first_month as month,
@@ -178,6 +197,7 @@ with ga_pm as (
         date_trunc('month', s."created-date")::date as month
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and {IS_GA} and s."patient-id" is not null {cat}
+      and s."created-date" <= '{AS_OF}'
     group by 1, 2
 ),
 firsts as (select pid, min(month) as m0 from ga_pm group by 1)
@@ -198,7 +218,7 @@ with ga_comps as (
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and {IS_GA}
       and s."composition-master-id" is not null
-      and s."created-date" >= '2025-01-01'
+      and s."created-date" >= '2025-01-01' and s."created-date" <= '{AS_OF}'
 )
 select date_trunc('month', s."created-date")::date as month,
     s."store-id" as store_id, max(s."store-name") as store_name,
@@ -212,6 +232,7 @@ from "prod2-generico".sales s
 join ga_comps c on c.comp_id = s."composition-master-id"
     and c.month = date_trunc('month', s."created-date")::date
 where s."bill-flag" = 'gross' and s."created-date" >= '2025-01-01'
+  and s."created-date" <= '{AS_OF}'
   and s."franchisee-id" = 1
 group by 1, 2
 order by 1, 2
@@ -247,6 +268,7 @@ with fga as (
     select s."patient-id" as pid, min(s."created-date") as d
     from "prod2-generico".sales s
     where s."bill-flag" = 'gross' and {IS_GA} and s."patient-id" is not null
+      and s."created-date" <= '{AS_OF}'
     group by 1
 )
 select count(*) as ga_first_time from fga where d between '{start}' and '{end}'
@@ -257,7 +279,7 @@ def build_mtd_compare(conn) -> pd.DataFrame:
     data_max = pd.read_sql(
         'select max("created-date") as d from "prod2-generico".sales '
         "where \"bill-flag\" = 'gross'", conn)["d"].iloc[0]
-    data_max = pd.Timestamp(data_max)
+    data_max = min(pd.Timestamp(data_max), pd.Timestamp(AS_OF))
     cur_start = data_max.replace(day=1)
     month_complete = data_max == cur_start + pd.offsets.MonthEnd(0)
     prior_start = cur_start - pd.offsets.MonthBegin(1)
@@ -293,7 +315,7 @@ select s."drug-id" as did,
        sum(s."net-quantity" * s."purchase-rate") as cogs
 from "prod2-generico".sales s
 where s."drug-id" in ({ids})
-  and s."created-date" >= '{start}'
+  and s."created-date" >= '{start}' and s."created-date" <= '{as_of}'
 group by 1, 2
 """
 # NOTE: deliberately NO bill-flag filter — the original workbook convention nets
@@ -310,6 +332,7 @@ from "prod2-generico".sales s
 left join "prod2-generico"."inventory-1" i on s."inventory-id" = i.id
 left join "prod2-generico"."invoice-items-1" ii on i."invoice-item-id" = ii.id
 where s."bill-flag" = 'gross' and s."company-id" in {GA_COMPANIES}
+  and s."created-date" <= '{AS_OF}'
 group by 1, 3
 """
 
@@ -317,6 +340,7 @@ SQL_GA_FIRST_SALE = f"""
 select s."drug-id" as did, min(s."created-date") as first_sale
 from "prod2-generico".sales s
 where s."bill-flag" = 'gross' and s."company-id" in {GA_COMPANIES}
+  and s."created-date" <= '{AS_OF}'
 group by 1
 """
 
@@ -329,7 +353,7 @@ def build_gain_engine(conn) -> pd.DataFrame:
     pairs["nga_drug_id"] = pairs["nga_drug_id"].astype(int)
     ids = sorted(set(pairs["ga_drug_id"]) | set(pairs["nga_drug_id"]))
     sql = SQL_PAIR_SALES.format(ids=",".join(map(str, ids)),
-                                start=BASELINE_MONTH.date())
+                                start=BASELINE_MONTH.date(), as_of=AS_OF)
     sal = pd.read_sql(sql, conn)
     sal["mo"] = pd.to_datetime(sal["mo"])
     months = pd.date_range(BASELINE_MONTH, sal["mo"].max(), freq="MS")
@@ -443,7 +467,7 @@ def build_execution_gap(drug_monthly: pd.DataFrame) -> pd.DataFrame:
 # stores, revenue GST-excluded, monthly since Jan-26. Uses created-at (not
 # created-date) exactly as the source query does.
 # --------------------------------------------------------------------------- #
-SQL_REVENUE_SHEET = """
+SQL_REVENUE_SHEET = f"""
 with a as (
     select distinct
         case when s."group" is null then 'nan' else s."group" end as "group"
@@ -467,6 +491,7 @@ from "prod2-generico".sales s
 left join a on a."group" = s."group"
 left join b on b."drug-id" = s."drug-id"
 where "franchisee-id" = 1 and date(s."created-at") >= '2026-01-01'
+  and date(s."created-at") <= '{AS_OF}'
 group by 1,2,3,4 order by 1
 """
 
@@ -545,18 +570,16 @@ def build_composition(df: pd.DataFrame) -> pd.DataFrame:
                 "ga_share_generics_pct"]]
 
 
-def fy_quarter(month: pd.Timestamp) -> str:
-    fy_month = (month.month - 4) % 12
-    q = fy_month // 3 + 1
-    year = month.year if month.month >= 4 else month.year - 1
-    return f"FY{str(year + 1)[-2:]} Q{q}"
+def cy_quarter(month: pd.Timestamp) -> str:
+    """Calendar-year quarter, matching Rohan's PPT labels (2022Q1 = Jan-Mar)."""
+    return f"{month.year}Q{(month.month - 1) // 3 + 1}"
 
 
 def build_cohort(df: pd.DataFrame, variant: str) -> pd.DataFrame:
     df["first_month"] = pd.to_datetime(df["first_month"])
-    df["quarter"] = df["first_month"].apply(fy_quarter)
+    df["quarter"] = df["first_month"].apply(cy_quarter)
     df["q_start"] = df["first_month"].apply(
-        lambda m: pd.Timestamp(m.year if m.month >= 4 else m.year - 1, 4, 1))
+        lambda m: pd.Timestamp(m.year, ((m.month - 1) // 3) * 3 + 1, 1))
     base = (df[df["offset"] == 0].groupby("quarter")["consumers"].sum()
             .rename("cohort_size"))
     ret = (df[df["offset"] > 0].groupby(["quarter", "offset"])["consumers"].sum()
@@ -587,7 +610,9 @@ def main():
     gm = run(conn, "ga_consumers", SQL_GA_MONTHLY_CONSUMERS)
     firsts = run(conn, "ga_firsts", SQL_GA_FIRSTS_HIST)
     nz = run(conn, "new_zeno", SQL_NEW_ZENO)
-    cons = gm.merge(nz, on="month", how="left")
+    zc = run(conn, "zeno_consumers", SQL_ZENO_MONTHLY_CONSUMERS)
+    cons = gm.merge(nz, on="month", how="left").merge(zc, on="month", how="left")
+    cons["zeno_old"] = cons["zeno_consumers"] - cons["new_zeno_consumers"]
     firsts = firsts.sort_values("month")
     firsts["cumulative_ga_consumers"] = firsts["new_ga_consumers"].cumsum()
     cons = cons.merge(firsts[["month", "cumulative_ga_consumers"]], on="month",
@@ -698,7 +723,7 @@ def main():
 
     meta = {"generated_at": datetime.now().isoformat(timespec="seconds"),
             "coverage_from": str(pd.to_datetime(ov["month"]).min().date()),
-            "coverage_to": str(date.today()),
+            "coverage_to": AS_OF,
             "runtime_min": round((datetime.now() - started).seconds / 60, 1)}
     (DATA / "snapshot_meta.json").write_text(json.dumps(meta, indent=2))
     print(f"\ndone in {meta['runtime_min']} min → {DATA}")
